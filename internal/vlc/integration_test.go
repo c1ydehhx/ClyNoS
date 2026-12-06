@@ -83,7 +83,25 @@ func TestPollingWithoutEvents(t *testing.T) {
 	}
 }
 func TestSSHShutdownDeliveredByEventBeforeNextPoll(t *testing.T) {
-	d, _ := device.NewWithIdentity("sw1", "SW1", "switch", 2)
+	t.Run("legacy", func(t *testing.T) {
+		d, err := device.NewWithIdentity("sw1", "SW1", "switch", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testSSHShutdownEvent(t, d, "XGE01", 0, 2)
+	})
+	t.Run("mixed-hardware", func(t *testing.T) {
+		profile := device.HardwareProfile{PortGroups: []device.PortGroup{{SpeedGbps: 100, Count: 48}, {SpeedGbps: 1, Count: 4}}}
+		d, err := device.NewWithIdentity("sw1", "SW1", "switch", 0, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testSSHShutdownEvent(t, d, "GE04", 51, 52)
+	})
+}
+
+func testSSHShutdownEvent(t *testing.T, d *device.Device, name string, index, count int) {
+	t.Helper()
 	deviceAddr := startRPC(t, func(s *grpc.Server) { pb.RegisterDeviceStateServiceServer(s, &telemetry.DeviceServer{Device: d}) })
 	c, err := New([]Target{{DeviceID: "sw1", Address: deviceAddr}}, time.Hour, time.Second)
 	if err != nil {
@@ -106,7 +124,12 @@ func TestSSHShutdownDeliveredByEventBeforeNextPoll(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	before := awaitState(t, client, func(s *pb.DeviceSnapshot) bool { return s.Interfaces[0].Revision == 1 })
+	before := awaitState(t, client, func(s *pb.DeviceSnapshot) bool {
+		return len(s.Interfaces) == count && s.Interfaces[index].Revision == 1
+	})
+	if before.Interfaces[index].InterfaceId != name {
+		t.Fatal(before)
+	}
 	key, err := sshserver.HostKey(filepath.Join(t.TempDir(), "key"))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +159,7 @@ func TestSSHShutdownDeliveredByEventBeforeNextPoll(t *testing.T) {
 	defer session.Close()
 	var output bytes.Buffer
 	session.Stdout = &output
-	session.Stdin = strings.NewReader("conf t\nint XGE01\nshutdown\nend\nquit\n")
+	session.Stdin = strings.NewReader("conf t\nint " + strings.ToLower(name) + "\nshutdown\nend\nquit\n")
 	if err := session.Shell(); err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +169,8 @@ func TestSSHShutdownDeliveredByEventBeforeNextPoll(t *testing.T) {
 	if strings.Contains(output.String(), "Unknown command") {
 		t.Fatal(output.String())
 	}
-	got := awaitState(t, client, func(s *pb.DeviceSnapshot) bool { return s.Interfaces[0].Revision == 2 })
-	if got.BootId != before.BootId || got.Interfaces[0].AdminState != pb.AdminState_ADMIN_STATE_DOWN {
+	got := awaitState(t, client, func(s *pb.DeviceSnapshot) bool { return s.Interfaces[index].Revision == 2 })
+	if got.BootId != before.BootId || got.Interfaces[index].AdminState != pb.AdminState_ADMIN_STATE_DOWN {
 		t.Fatal(got)
 	}
 	// No second poll can occur within this test. Rejected new-boot events cannot
@@ -157,7 +180,9 @@ func TestSSHShutdownDeliveredByEventBeforeNextPoll(t *testing.T) {
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatal(err)
 	}
-	if _, err = client.ReportInterfaceEvent(context.Background(), event(got, 2, pb.AdminState_ADMIN_STATE_DOWN)); err != nil {
+	repeated := event(got, 2, pb.AdminState_ADMIN_STATE_DOWN)
+	repeated.Interface = got.Interfaces[index]
+	if _, err = client.ReportInterfaceEvent(context.Background(), repeated); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -24,10 +24,12 @@ func TestInterfaceJumpAndStartupCommands(t *testing.T) {
 		assertCRLF(t, b.String())
 		return b.String()
 	}
-	if out := exec("dir", true); !strings.Contains(out, "No files") {
+	if out := exec("dir", true); !strings.Contains(out, device.StartupFilename) {
 		t.Fatal(out)
 	}
-	exec("cat startup-config.cfg", false)
+	if out := exec("cat startup-config.cfg", true); out != strings.ReplaceAll(d.RunningConfig(), "\n", "\r\n") {
+		t.Fatal("first boot startup differs from defaults", out)
+	}
 	exec("copy", false)
 	exec("copy run", false)
 	exec("conf t", true)

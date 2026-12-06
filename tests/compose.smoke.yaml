@@ -1,8 +1,13 @@
+# Combine with compose.persist.yaml to test persistence across container recreation.
 # Keep smoke tests separate from the normal lab on ports 2222/2223.
 services:
   vlc:
     ports: !override ["127.0.0.1:15052:50052", "127.0.0.1:12224:2224"]
   switch:
+    # Keep the existing eight-port regression fixture independent of lab hardware.
+    environment:
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":10,"count":8}]}
     ports: !override ["127.0.0.1:12222:2222"]
   host:
     # Exercise polling independently of event delivery for this fixture.

@@ -37,6 +37,7 @@ func run() error {
 	vlcAddress := flag.String("vlc-address", "", "VLC event gRPC address (empty disables events)")
 	retry := flag.Duration("event-retry", time.Second, "retry pending interface events")
 	timeout := flag.Duration("rpc-timeout", 2*time.Second, "event RPC timeout")
+	hardware := flag.String("hardware-profile", os.Getenv("CLYNOS_HARDWARE_PROFILE"), "hardware profile JSON (switch port groups; also CLYNOS_HARDWARE_PROFILE)")
 	flag.Parse()
 	if *retry <= 0 || *timeout <= 0 {
 		return fmt.Errorf("event retry and RPC timeout must be positive")
@@ -44,7 +45,15 @@ func run() error {
 	if *id == "" {
 		*id = *hostname
 	}
-	d, err := device.NewWithStartupIdentity(*id, *hostname, *kind, *ports, *startup)
+	var profiles []device.HardwareProfile
+	if *hardware != "" {
+		profile, err := device.ParseHardwareProfile(*hardware)
+		if err != nil {
+			return err
+		}
+		profiles = append(profiles, profile)
+	}
+	d, err := device.NewWithStartupIdentity(*id, *hostname, *kind, *ports, *startup, profiles...)
 	if err != nil {
 		return err
 	}

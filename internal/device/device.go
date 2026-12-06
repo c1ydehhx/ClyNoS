@@ -2,11 +2,12 @@ package device
 
 import (
 	"fmt"
-	"github.com/google/uuid"
 	"io"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/google/uuid"
 )
 
 const Version = "0.1.0"
@@ -103,7 +104,7 @@ func (d *Device) SetShutdown(name string, shutdown bool) error {
 	})
 }
 
-// RunningConfig renders one consistent snapshot in numeric port order.
+// RunningConfig renders one consistent snapshot in hardware profile order.
 func (d *Device) RunningConfig() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -179,7 +180,7 @@ func New(hostname, kind string, ports int) (*Device, error) {
 	return NewWithIdentity(hostname, hostname, kind, ports)
 }
 
-func NewWithIdentity(id, hostname, kind string, ports int) (*Device, error) {
+func NewWithIdentity(id, hostname, kind string, ports int, profiles ...HardwareProfile) (*Device, error) {
 	if err := validateDeviceID(id); err != nil {
 		return nil, err
 	}
@@ -189,27 +190,45 @@ func NewWithIdentity(id, hostname, kind string, ports int) (*Device, error) {
 	if kind != "host" && kind != "switch" {
 		return nil, fmt.Errorf("device type must be host or switch")
 	}
-	if ports == 0 {
-		if kind == "host" {
-			ports = 2
-		} else {
-			ports = 8
-		}
+	if len(profiles) > 1 {
+		return nil, fmt.Errorf("only one hardware profile may be specified")
 	}
-	if ports < 1 || ports > 256 {
-		return nil, fmt.Errorf("ports must be between 1 and 256")
+	var interfaces []Interface
+	if len(profiles) == 1 {
+		if kind != "switch" {
+			return nil, fmt.Errorf("hardware profiles are supported for switches")
+		}
+		if ports != 0 {
+			return nil, fmt.Errorf("ports and hardware profile cannot be specified together")
+		}
+		var err error
+		interfaces, err = profiles[0].interfaces()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if ports == 0 {
+			if kind == "host" {
+				ports = 2
+			} else {
+				ports = 8
+			}
+		}
+		if ports < 1 || ports > MaxInterfaces {
+			return nil, fmt.Errorf("ports must be between 1 and %d", MaxInterfaces)
+		}
+		if kind == "switch" {
+			interfaces, _ = (HardwareProfile{PortGroups: []PortGroup{{SpeedGbps: 10, Count: ports}}}).interfaces()
+		} else {
+			for i := 1; i <= ports; i++ {
+				interfaces = append(interfaces, Interface{Name: fmt.Sprintf("eth%d", i), Status: "down", Speed: "1 Gbps", Revision: 1})
+			}
+		}
 	}
 	boot, err := uuid.NewRandom()
 	if err != nil {
 		return nil, err
 	}
-	d := &Device{hostname: hostname, Kind: kind, deviceID: id, bootID: boot.String(), changes: make(chan struct{}, 1)}
-	for i := 1; i <= ports; i++ {
-		name, speed := fmt.Sprintf("eth%d", i), "1 Gbps"
-		if kind == "switch" {
-			name, speed = fmt.Sprintf("XGE%02d", i), "10 Gbps"
-		}
-		d.interfaces = append(d.interfaces, Interface{Name: name, Status: "down", Speed: speed, Revision: 1})
-	}
+	d := &Device{hostname: hostname, Kind: kind, deviceID: id, bootID: boot.String(), changes: make(chan struct{}, 1), interfaces: interfaces}
 	return d, nil
 }

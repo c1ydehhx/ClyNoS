@@ -6,15 +6,16 @@ services:
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
     ports: ["127.0.0.1:50052:50052", "127.0.0.1:2224:2224"]
-    volumes: ["./config/devices.json:/etc/clynos/devices.json:ro", "vlc-data:/data"]
+    volumes: ["./config/devices.json:/etc/clynos/devices.json:ro"]
   switch:
     build: .
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
-    command: ["-device-id", "sw1", "-hostname", "sw1", "-type", "switch", "-ports", "8", "-vlc-address", "vlc:50052"]
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":100,"count":4},{"speed_gbps":1,"count":4}]}
+    command: ["-device-id", "sw1", "-hostname", "sw1", "-type", "switch", "-vlc-address", "vlc:50052"]
     depends_on: ["vlc"]
     ports: ["127.0.0.1:2222:2222"]
-    volumes: ["switch-data:/data"]
   host:
     build: .
     environment:
@@ -22,8 +23,3 @@ services:
     command: ["-device-id", "host1", "-hostname", "host1", "-type", "host", "-vlc-address", "vlc:50052"]
     depends_on: ["vlc"]
     ports: ["127.0.0.1:2223:2222"]
-    volumes: ["host-data:/data"]
-volumes:
-  vlc-data:
-  switch-data:
-  host-data:

@@ -18,14 +18,14 @@ type startupStore struct {
 	path string
 }
 
-// NewWithStartup loads saved configuration over the startup defaults. A missing
-// file is normal; unreadable or invalid configuration stops startup explicitly.
+// NewWithStartup loads saved configuration, or creates initial defaults when
+// absent. Unreadable or invalid saved configuration stops startup explicitly.
 func NewWithStartup(hostname, kind string, ports int, path string) (*Device, error) {
 	return NewWithStartupIdentity(hostname, hostname, kind, ports, path)
 }
 
-func NewWithStartupIdentity(id, hostname, kind string, ports int, path string) (*Device, error) {
-	d, err := NewWithIdentity(id, hostname, kind, ports)
+func NewWithStartupIdentity(id, hostname, kind string, ports int, path string, profiles ...HardwareProfile) (*Device, error) {
+	d, err := NewWithIdentity(id, hostname, kind, ports, profiles...)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,14 @@ func NewWithStartupIdentity(id, hostname, kind string, ports int, path string) (
 	d.startup = &startupStore{path: path}
 	text, err := d.StartupConfig()
 	if errors.Is(err, os.ErrNotExist) {
-		return d, nil
+		if err = d.saveStartup(false); err == nil {
+			return d, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("initialize startup config: %w", err)
+		}
+		// Another initializer won the create-only operation; use its complete file.
+		text, err = d.StartupConfig()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load startup config: %w", err)
@@ -47,6 +54,10 @@ func NewWithStartupIdentity(id, hostname, kind string, ports int, path string) (
 }
 
 func (d *Device) SaveStartup() error {
+	return d.saveStartup(true)
+}
+
+func (d *Device) saveStartup(overwrite bool) error {
 	if d.startup == nil {
 		return fmt.Errorf("startup configuration storage is not configured")
 	}
@@ -74,7 +85,12 @@ func (d *Device) SaveStartup() error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), s.path)
+	if overwrite {
+		return os.Rename(f.Name(), s.path)
+	}
+	// Linking a complete temporary file creates defaults atomically without
+	// overwriting existing settings, including concurrent first-time startup.
+	return os.Link(f.Name(), s.path)
 }
 
 func (d *Device) StartupConfig() (string, error) {
@@ -123,12 +139,14 @@ func (d *Device) StartupInfo() (os.FileInfo, error) {
 }
 
 // Parse into a separate device first, applying nothing until every line passes
-// validation. Device type and port count remain deployment settings.
+// validation. Interface names and speeds remain hardware deployment settings.
 func (d *Device) applyConfig(text string) error {
-	candidate, err := New(d.Hostname(), d.Kind, len(d.Interfaces()))
-	if err != nil {
-		return err
+	d.mu.RLock()
+	candidate := &Device{hostname: d.hostname, Kind: d.Kind, changes: make(chan struct{}, 1)}
+	for _, p := range d.interfaces {
+		candidate.interfaces = append(candidate.interfaces, Interface{Name: p.Name, Speed: p.Speed, Status: "down", Revision: 1})
 	}
+	d.mu.RUnlock()
 	hasHostname := false
 	selected := ""
 	seen := make(map[string]bool)
