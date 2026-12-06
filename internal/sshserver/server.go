@@ -137,6 +137,7 @@ func Serve(ctx context.Context, l net.Listener, c *ssh.ServerConfig, d *device.D
 							terminal = valid
 							if valid {
 								size.SetColumns(int(p.Columns))
+								size.SetRows(int(p.Rows))
 							}
 							req.Reply(valid, nil)
 						case "window-change":
@@ -144,6 +145,7 @@ func Serve(ctx context.Context, l net.Listener, c *ssh.ServerConfig, d *device.D
 							valid := terminal && ssh.Unmarshal(req.Payload, &p) == nil
 							if valid {
 								size.SetColumns(int(p.Columns))
+								size.SetRows(int(p.Rows))
 							}
 							req.Reply(valid, nil)
 						case "shell", "exec":

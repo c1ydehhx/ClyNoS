@@ -50,7 +50,7 @@ func TestSSHIntegration(t *testing.T) {
 	for _, tc := range []struct {
 		cmd, want string
 		bad       bool
-	}{{"show version", "▗▄▄▖", false}, {"sh ver", "Version: 0.1.0", false}, {"show int brief", "eth4", false}, {"sh int bri", "eth4", false}, {"help", "show interfaces brief", false}, {"?", "show interfaces brief", false}, {"show ?", "show version", false}, {"show", "Incomplete command", true}, {"uname -a", "Unknown command", true}} {
+	}{{"show version", "▗▄▄▖", false}, {"sh ver", "Version: 0.1.0", false}, {"show int brief", "XGE04", false}, {"sh int bri", "XGE04", false}, {"help", "show interfaces brief", false}, {"?", "show interfaces brief", false}, {"show ?", "show version", false}, {"show", "Incomplete command", true}, {"uname -a", "Unknown command", true}} {
 		s, e := client.NewSession()
 		if e != nil {
 			t.Fatal(e)
@@ -126,7 +126,7 @@ func TestSSHIntegration(t *testing.T) {
 		readUntil("Hostname: sw1\r\n")
 		readUntil("sw1> ")
 		io.WriteString(in, "show int bri\x1b[A\x1b[B\r")
-		readUntil("eth4")
+		readUntil("XGE04")
 		readUntil("sw1> ")
 		if strings.Contains(output, "hostname") {
 			t.Fatal("operational help must not expose hostname")
@@ -137,7 +137,7 @@ func TestSSHIntegration(t *testing.T) {
 			t.Fatal(output)
 		}
 		io.WriteString(in, "bri\r")
-		if output := readUntil("sw1> "); !strings.Contains(output, "eth4") {
+		if output := readUntil("sw1> "); !strings.Contains(output, "XGE04") {
 			t.Fatal(output)
 		}
 		io.WriteString(in, "help\r")

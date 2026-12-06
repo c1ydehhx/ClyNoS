@@ -13,10 +13,10 @@ func TestNew(t *testing.T) {
 		n    int
 	}{{"host", 2}, {"switch", 8}} {
 		d, e := New("lab", tc.kind, 0)
-		if e != nil || len(d.Interfaces) != tc.n {
+		if e != nil || len(d.Interfaces()) != tc.n {
 			t.Fatalf("%+v %v", d, e)
 		}
-		if d.Interfaces[0].Status != "down" {
+		if d.Interfaces()[0].Status != "down" {
 			t.Fatal("unconnected ports must be down")
 		}
 	}

@@ -10,6 +10,8 @@ import (
 type command struct {
 	name, description, action string
 	argument                  string
+	argumentHelp              string
+	multiple                  bool
 	aliases                   []string
 	children                  []*command
 }
@@ -20,10 +22,29 @@ var showCommand = &command{name: "show", children: []*command{
 		{name: "brief", description: "Show interface status, speed and description", action: "interfaces"},
 	}},
 	{name: "version", description: "Show ClyNoS version and device information", action: "version"},
+	{name: "running-config", description: "Show the running configuration", action: "running", children: []*command{
+		{name: "interface", argument: "<interface>", argumentHelp: "Existing interface name (see show interfaces brief)", description: "Show one interface's running configuration", action: "running-interface"},
+	}},
+	{name: "startup-config", description: "Show the saved startup configuration", action: "startup"},
 }}
+
+// Interface-only show commands use a separate tree without changing other modes.
+var interfaceShowCommand = &command{name: "show", children: append([]*command{
+	{name: "this", description: "Show the selected interface's running configuration", action: "this"},
+}, showCommand.children...)}
+
+var interfaceCommand = &command{name: "interface", argument: "<interface>", argumentHelp: "Existing interface name (see show interfaces brief)", description: "Enter interface configuration mode", action: "interface"}
+var copyCommand = &command{name: "copy", children: []*command{
+	{name: "running-config", children: []*command{
+		{name: "startup-config", description: "Save running configuration for next startup", action: "save"},
+	}},
+}}
+var dirCommand = &command{name: "dir", description: "List saved configuration files", action: "dir"}
+var catCommand = &command{name: "cat", argument: "<filename>", argumentHelp: device.StartupFilename, description: "Display a saved configuration file", action: "cat"}
 
 var commands = []*command{
 	showCommand,
+	copyCommand, dirCommand, catCommand,
 	{name: "configure", children: []*command{
 		{name: "terminal", description: "Enter configuration mode", action: "configure"},
 	}},
@@ -35,9 +56,28 @@ var commands = []*command{
 // Hostname is deliberately absent from operational mode, including its help.
 var configCommands = []*command{
 	showCommand, // Keep show commands available while configuring the device.
-	{name: "hostname", argument: "<hostname>", description: "Set the device hostname", action: "hostname"},
+	copyCommand, dirCommand, catCommand,
+	{name: "hostname", argument: "<hostname>", argumentHelp: fmt.Sprintf("Device name (1-%d letters, digits, dots, underscores or hyphens)", device.MaxHostnameLength), description: "Set the device hostname", action: "hostname"},
+	interfaceCommand,
 	{name: "help", aliases: []string{"?"}, description: "Show available commands (also: ?)", action: "help"},
 	{name: "exit", description: "Return to operational mode", action: "exit"},
+	{name: "end", description: "Return to operational mode", action: "end"},
+	{name: "quit", description: "End this session", action: "quit"},
+}
+
+var interfaceCommands = []*command{
+	interfaceShowCommand,
+	{name: "where", description: "Show the selected interface name", action: "where"},
+	copyCommand, dirCommand, catCommand,
+	interfaceCommand,
+	{name: "description", argument: "<text>", argumentHelp: fmt.Sprintf("Interface description (up to %d printable ASCII characters)", device.MaxDescriptionLength), multiple: true, description: "Set the interface description", action: "description"},
+	{name: "shutdown", description: "Administratively disable the interface", action: "shutdown"},
+	{name: "no", children: []*command{
+		{name: "shutdown", description: "Administratively enable the interface", action: "no-shutdown"},
+		{name: "description", description: "Clear the interface description", action: "no-description"},
+	}},
+	{name: "help", aliases: []string{"?"}, description: "Show available commands (also: ?)", action: "help"},
+	{name: "exit", description: "Return to global configuration mode", action: "exit"},
 	{name: "end", description: "Return to operational mode", action: "end"},
 	{name: "quit", description: "End this session", action: "quit"},
 }
@@ -105,14 +145,16 @@ func writeCommandError(w io.Writer, input, problem string) {
 func listCommands(w io.Writer, candidates []*command, prefix string) {
 	for _, c := range candidates {
 		name := strings.TrimSpace(prefix + " " + c.name)
-		if len(c.children) > 0 {
-			listCommands(w, c.children, name)
-		} else {
+		if c.action != "" {
+			usage := name
 			if c.argument != "" {
-				name += " " + c.argument
+				usage += " " + c.argument
 			}
 			// Explicit CRLF also on the last line: a PTY does not normalize output.
-			fmt.Fprintf(w, "  %-24s %s\r\n", name, c.description)
+			fmt.Fprintf(w, "  %-24s %s\r\n", usage, c.description)
+		}
+		if len(c.children) > 0 {
+			listCommands(w, c.children, name)
 		}
 	}
 }
@@ -123,6 +165,7 @@ func writeHelp(w io.Writer, candidates []*command, input string) bool {
 	words := strings.Fields(strings.ToLower(input))
 	prefix := ""
 	partial := ""
+	var resolved *command
 	if len(words) > 0 && !strings.HasSuffix(input, " ") && !strings.HasSuffix(input, "\t") {
 		partial = words[len(words)-1]
 		words = words[:len(words)-1]
@@ -140,21 +183,25 @@ func writeHelp(w io.Writer, candidates []*command, input string) bool {
 			}
 			switch count {
 			case 0:
-				fmt.Fprintf(w, "  %-24s Device name (1-%d letters, digits, dots, underscores or hyphens)\r\n", c.argument, device.MaxHostnameLength)
-			case 1:
-				fmt.Fprint(w, "  <cr>                     Execute this command\r\n")
+				fmt.Fprintf(w, "  %-24s %s\r\n", c.argument, c.argumentHelp)
 			default:
-				fmt.Fprint(w, "% Too many arguments.\r\n")
-				return false
+				if count > 1 && !c.multiple {
+					fmt.Fprint(w, "% Too many arguments.\r\n")
+					return false
+				}
+				fmt.Fprint(w, "  <cr>                     Execute this command\r\n")
 			}
 			return true
 		}
 		prefix = strings.TrimSpace(prefix + " " + c.name)
 		candidates = c.children
+		resolved = c
 	}
-	if len(candidates) == 0 && partial == "" {
+	if partial == "" && resolved != nil && resolved.action != "" {
 		fmt.Fprint(w, "  <cr>                     Execute this command\r\n")
-		return true
+		if len(candidates) == 0 {
+			return true
+		}
 	}
 	var selected []*command
 	for _, c := range candidates {
