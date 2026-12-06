@@ -21,7 +21,11 @@ type startupStore struct {
 // NewWithStartup loads saved configuration over the startup defaults. A missing
 // file is normal; unreadable or invalid configuration stops startup explicitly.
 func NewWithStartup(hostname, kind string, ports int, path string) (*Device, error) {
-	d, err := New(hostname, kind, ports)
+	return NewWithStartupIdentity(hostname, hostname, kind, ports, path)
+}
+
+func NewWithStartupIdentity(id, hostname, kind string, ports int, path string) (*Device, error) {
+	d, err := NewWithIdentity(id, hostname, kind, ports)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +180,9 @@ func (d *Device) applyConfig(text string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for i := range candidate.interfaces {
+		candidate.interfaces[i].Revision = 1
+	}
 	d.hostname, d.interfaces = candidate.hostname, candidate.interfaces
 	return nil
 }

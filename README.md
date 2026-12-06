@@ -1,6 +1,114 @@
 # ClyNoS
 
-Clyde Network Simulator，以 Go 實作的網路設備模擬器。目前提供 SSH CLI、running configuration、介面設定與內建分頁檢視。
+Clyde Network Simulator，以 Go 實作的網路設備模擬器。目前提供 SSH CLI、running／startup configuration、介面設定與分頁檢視，以及 VLC 的 gRPC 介面狀態同步。
+
+## VLC 介面狀態同步
+
+Compose 現在包含 `vlc`、`switch`、`host` 三個服務。VLC 使用 `config/devices.json` 中的 `device_id` 與 gRPC 位址建立設備清單，將介面管理狀態保存在記憶體中；此清單目前不包含拓樸或封包連線資訊。
+
+同步管道會並行運作：
+
+- **Polling**：VLC 啟動時立即向每個設備呼叫 `DeviceStateService.GetInterfaces`，之後預設每 5 秒輪詢一次。各設備獨立輪詢，預設 RPC timeout 為 2 秒。
+- **Event**：設備介面設定實際改變時，透過 `VLCService.ReportInterfaceEvent` 主動回報。CLI 不等待 VLC 回覆；短時間內的更新可合併，發送最新 revision。失敗時預設每秒重試最新狀態，polling 也會持續校正。
+
+`device_id` 是部署設定，與可修改的 hostname 分開。Compose 固定使用 `sw1`、`host1`，因此更名或從 startup config 載入 hostname 都不會改變 ID。每次設備程式啟動都產生新的 UUID v4 `boot_id`；每個介面的 revision 從 1 開始，description 或 admin state 真正改變時加 1，重複相同指令不會增加。這些執行期識別資訊不寫入 startup config。
+
+VLC 合併規則如下：
+
+1. 新 boot 必須先由成功的 polling 確認，才接受該 boot 的事件；確認前的事件會重試。
+2. 同一 boot 僅採用較大的數值 revision。舊 polling 不會覆蓋較新的事件；重複事件不重複套用。
+3. 相同 revision 卻帶有不同 admin state 時拒絕更新。設備重啟並經 polling 確認後，接受新 boot 的 revision 1，拒絕舊 boot 的延遲事件與已退役 boot 的 snapshot。
+4. 未登錄的設備、未知介面或無效訊息不會寫入記憶體。RPC 失敗時保留最後成功狀態並記錄錯誤，恢復連線後繼續同步。
+
+目前同步的是 **admin state**：`no shutdown` 對應 `ADMIN_STATE_UP`，`shutdown` 對應 `ADMIN_STATE_DOWN`。這與實際 link 狀態分開，所以尚無 VLC 虛擬連線的 port 仍可能在 `show int brief` 顯示 `down`。
+
+### 查詢與訊息格式
+
+```sh
+docker compose up --build -d
+docker compose exec -T vlc vlcctl list
+docker compose exec -T vlc vlcctl get sw1
+# 直接向設備查詢，與 VLC 快取比較
+docker compose exec -T vlc vlcctl -address switch:50051 snapshot
+```
+
+亦可從本機透過 `go run ./cmd/vlcctl -address localhost:50052 get sw1` 查詢。VLC 的 gRPC 連接埠只綁定本機 loopback；設備的 `50051` 留在 Compose 網路內。現階段 gRPC 使用實驗網路中的明文連線。
+
+### VLC SSH 管理介面
+
+VLC 也提供 SSH CLI，可直接登入：
+
+```sh
+ssh -p 2224 admin@localhost
+```
+
+預設帳號為 `admin`、密碼為 `1qaz@WSX`，與設備相同，可由 `CLYNOS_PASSWORD` 覆寫。登入後提示字元為 `vlc>`，可使用：
+
+```text
+vlc> show devices
+<已成功同步的設備 ID、hostname、boot ID 與介面數量>
+vlc> show device sw1
+<該設備在 VLC 記憶體中的完整 JSON 快照>
+vlc> show int brief
+<所有已同步介面的 admin state 與 revision>
+vlc> show version
+<ClyNoS 標示、版本與 Virtual Link Controller 角色>
+```
+
+VLC 的管理指令讀取目前快取，支援 `help`／即時 `?`、唯一前綴縮寫、方向鍵、歷史指令、長輸出分頁及 `exit`／`quit` 登出。也可透過 `ssh -p 2224 admin@localhost 'show device sw1'` 取得完整、未分頁的 JSON。尚未同步到任何設備時，清單會顯示 `No synchronized devices.`。
+
+VLC 使用獨立的 `vlc-data` volume 保存 SSH host key，重建容器後維持相同金鑰；刪除該 volume 後會重新產生。VLC 快取仍由 polling／event 建立，與此 SSH 金鑰的持久化分開。
+
+Snapshot 的 JSON 表示例如：
+
+```json
+{
+  "device_id": "sw1",
+  "hostname": "SW1",
+  "boot_id": "550e8400-e29b-41d4-a716-446655440000",
+  "interfaces": [
+    {"interface_id": "XGE01", "admin_state": "ADMIN_STATE_UP", "revision": "1"},
+    {"interface_id": "XGE02", "admin_state": "ADMIN_STATE_DOWN", "revision": "3"}
+  ]
+}
+```
+
+Event 的 JSON 表示例如：
+
+```json
+{
+  "device_id": "sw1",
+  "boot_id": "550e8400-e29b-41d4-a716-446655440000",
+  "interface": {
+    "interface_id": "XGE01",
+    "admin_state": "ADMIN_STATE_DOWN",
+    "revision": "2"
+  }
+}
+```
+
+傳輸使用 gRPC／Protobuf，以上 JSON 是 `vlcctl` 的檢視格式。revision 在 Protobuf 中使用 `uint64`，依 [ProtoJSON 規則](https://protobuf.dev/programming-guides/json/) 輸出為十進位字串；VLC 以整數比較，避免字串排序與大數精度問題。RPC 定義與已產生的 Go 程式碼位於 `api/state/v1`，一般編譯不需要 protoc。修改 schema 後，安裝 protoc 並執行 `make generate` 可用固定版本的 Go plugins 重新產生程式碼。
+
+`vlcctl event` 可從 stdin 接收上述 event JSON，呼叫相同的事件 RPC 進行診斷；回覆 `applied: false` 表示同 boot 的舊版或重複事件沒有改動快取。未知 boot 會回傳 `FailedPrecondition`。`get` 回傳的是 VLC 最後成功同步的快照；設備是否仍在線，可配合 `docker compose logs vlc` 查看輪詢錯誤。VLC 重啟後會重新輪詢建立快取。
+
+### 部署參數
+
+| 程式／參數 | 預設值 | 用途 |
+| --- | --- | --- |
+| clynos `-device-id` | 初始 `-hostname` 值 | 穩定設備識別，與執行中 hostname 分開 |
+| clynos `-grpc-listen` | `:50051` | 介面 snapshot RPC |
+| clynos `-vlc-address` | 空白 | 事件目標；空白時只提供 polling |
+| clynos `-event-retry` | `1s` | 未成功回報狀態的重試間隔 |
+| clynos `-rpc-timeout` | `2s` | 事件 RPC timeout |
+| vlc `-listen` | `:50052` | 事件及查詢 RPC |
+| vlc `-ssh-listen` | `:2224` | SSH 管理介面 |
+| vlc `-user` | `admin` | SSH 帳號 |
+| vlc `-host-key` | `data/vlc_ssh_host_ed25519_key` | SSH host key 路徑（Compose 使用 `/data/ssh_host_ed25519_key`） |
+| vlc `-devices` | `config/devices.json` | 設備清單 |
+| vlc `-poll-interval` | `5s` | 各設備的輪詢間隔 |
+| vlc `-rpc-timeout` | `2s` | 設備 snapshot RPC timeout |
+
+新增設備時，為每台設備指定唯一的 `-device-id`，並在 registry 加入相同 ID 與 Compose 服務位址。間隔及 timeout 必須為正值；重複 ID、無效地址或未知 JSON 欄位會在 VLC 啟動時被拒絕。修改 registry 後需重啟 VLC。
 
 ## 本機啟動
 
@@ -213,7 +321,7 @@ go vet ./...
 
 ## Docker 實測
 
-需要 Docker daemon、Docker Compose 2.24.4 以上、Python 3 與 OpenSSH client，並確保本機 12222、12223 未被占用。以下使用獨立的測試 Compose project、測試連接埠與預設帳號密碼，可與一般實驗環境同時執行：
+需要 Docker daemon、Docker Compose 2.24.4 以上、Python 3 與 OpenSSH client，並確保本機 12222、12223、12224、15052 未被占用。以下使用獨立的測試 Compose project、測試連接埠與預設帳號密碼，可與一般實驗環境同時執行：
 
 ```sh
 CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.yaml -p clynos-validation up --build -d
@@ -223,6 +331,8 @@ CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.y
 
 測試會驗證兩台設備的 SSH exec、PTY shell、介面數量、自訂版本標示、help 提示字元位置、問號說明與指令縮寫、設定模式與 hostname 更名限制、底線與 128／129 字元邊界、游標編輯與歷史指令、跨連線名稱共用、錯誤密碼拒絕、未知指令退出碼、非 root UID 與私鑰權限，並透過實際重啟與強制重建測試容器，確認 startup config 與 host key 持久化、已儲存設定還原及未儲存設定捨棄。執行期間會短暫中斷此測試 project 的 SSH 連線。最後的清理指令只移除此測試 project 的容器、網路與 volumes。
 
+VLC 測試另外涵蓋雙管道同步、僅使用 polling 的 host、事件去重與舊 revision、設備重啟後 boot／revision 重設、舊 boot 拒絕、設備離線恢復，以及 VLC 停機時設備 CLI 仍可操作並在重啟後恢復同步，以及 VLC SSH 的驗證、唯讀查詢、互動說明、分頁與 host key 持久化。Go 整合測試將下一次 poll 設為一小時後，再透過真實 SSH 下 shutdown，獨立證明 event 路徑可更新 VLC。
+
 ## 後續階段
 
-目前介面狀態仍為模擬資料，未停用的介面顯示 `down`，停用的介面顯示 `administratively down`；速率為設備類型對應的標稱值。尚未實作 VLC、拓樸設定、TX/RX queues、封包 polling 或 stream，也尚未連接 Docker 網路介面。後續可在設備模型之外加入 VLC transport，讓介面狀態與實際虛擬連線同步。
+目前介面狀態仍為模擬資料，未停用的介面顯示 `down`，停用的介面顯示 `administratively down`；速率為設備類型對應的標稱值。VLC 目前負責介面管理狀態同步；拓樸、TX/RX queues、封包 polling／stream 與 Docker 網路介面連接留待後續階段。後續可在設備模型之外加入 VLC transport，讓介面狀態與實際虛擬連線同步。

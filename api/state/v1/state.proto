@@ -1,0 +1,37 @@
+syntax = "proto3";
+package clynos.state.v1;
+option go_package = "clynos/api/state/v1;statev1";
+
+message Empty {}
+enum AdminState {
+  ADMIN_STATE_UNSPECIFIED = 0;
+  ADMIN_STATE_UP = 1;
+  ADMIN_STATE_DOWN = 2;
+}
+message InterfaceState {
+  string interface_id = 1;
+  AdminState admin_state = 2;
+  uint64 revision = 3;
+}
+message DeviceSnapshot {
+  string device_id = 1;
+  string hostname = 2;
+  string boot_id = 3;
+  repeated InterfaceState interfaces = 4;
+}
+message InterfaceEvent {
+  string device_id = 1;
+  string boot_id = 2;
+  InterfaceState interface = 3;
+}
+message EventAck { bool applied = 1; }
+message DeviceRequest { string device_id = 1; }
+message DeviceList { repeated DeviceSnapshot devices = 1; }
+service DeviceStateService {
+  rpc GetInterfaces(Empty) returns (DeviceSnapshot);
+}
+service VLCService {
+  rpc ReportInterfaceEvent(InterfaceEvent) returns (EventAck);
+  rpc GetDevice(DeviceRequest) returns (DeviceSnapshot);
+  rpc ListDevices(Empty) returns (DeviceList);
+}

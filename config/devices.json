@@ -1,0 +1,6 @@
+{
+  "devices": [
+    {"device_id": "sw1", "address": "switch:50051"},
+    {"device_id": "host1", "address": "host:50051"}
+  ]
+}
