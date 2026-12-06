@@ -11,6 +11,7 @@ import (
 
 const Version = "0.1.0"
 const MaxHostnameLength = 128
+const MaxDeviceIDLength = 128
 const MaxDescriptionLength = 256
 
 type Interface struct {
@@ -138,11 +139,21 @@ func writeInterfaceConfig(w io.Writer, p Interface) {
 	}
 }
 
-var hostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+var identifierPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 func validateHostname(hostname string) error {
-	if len(hostname) > MaxHostnameLength || !hostnamePattern.MatchString(hostname) {
-		return fmt.Errorf("invalid hostname %q: use 1-%d letters, digits, dots, underscores or hyphens, starting with a letter or digit", hostname, MaxHostnameLength)
+	return validateIdentifier("hostname", hostname, MaxHostnameLength)
+}
+
+func validateDeviceID(id string) error {
+	return validateIdentifier("device_id", id, MaxDeviceIDLength)
+}
+
+// Share the current character rules while keeping each field's validation and
+// length limit independent.
+func validateIdentifier(field, value string, maxLength int) error {
+	if len(value) > maxLength || !identifierPattern.MatchString(value) {
+		return fmt.Errorf("invalid %s %q: use 1-%d letters, digits, dots, underscores or hyphens, starting with a letter or digit", field, value, maxLength)
 	}
 	return nil
 }
@@ -169,8 +180,8 @@ func New(hostname, kind string, ports int) (*Device, error) {
 }
 
 func NewWithIdentity(id, hostname, kind string, ports int) (*Device, error) {
-	if err := validateHostname(id); err != nil {
-		return nil, fmt.Errorf("invalid device_id: %w", err)
+	if err := validateDeviceID(id); err != nil {
+		return nil, err
 	}
 	if err := validateHostname(hostname); err != nil {
 		return nil, err

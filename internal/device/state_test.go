@@ -3,9 +3,29 @@ package device
 import (
 	"github.com/google/uuid"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestDeviceIDValidation(t *testing.T) {
+	for _, id := range []string{"s", "sw1", "lab_sw-01.example", strings.Repeat("s", 128)} {
+		d, err := NewWithIdentity(id, "Different-Hostname", "switch", 2)
+		if err != nil || d.State().DeviceID != id || d.Hostname() != "Different-Hostname" {
+			t.Fatalf("valid device_id %q rejected: %v", id, err)
+		}
+	}
+	for _, id := range []string{"", "bad id", "-bad", "_bad", "sw/1", "主機", strings.Repeat("s", 129)} {
+		_, err := NewWithIdentity(id, "Valid-Hostname", "switch", 2)
+		if err == nil || !strings.Contains(err.Error(), "invalid device_id") || strings.Contains(err.Error(), "hostname") {
+			t.Fatalf("device_id %q needs a field-specific validation error: %v", id, err)
+		}
+	}
+	_, err := NewWithIdentity("valid-id", "bad hostname", "switch", 2)
+	if err == nil || !strings.Contains(err.Error(), "invalid hostname") || strings.Contains(err.Error(), "device_id") {
+		t.Fatalf("hostname validation should remain independent: %v", err)
+	}
+}
 
 func TestStateIdentityAndRevision(t *testing.T) {
 	d, err := NewWithIdentity("sw1", "SW1", "switch", 2)
