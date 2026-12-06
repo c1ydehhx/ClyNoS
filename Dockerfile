@@ -9,4 +9,4 @@ RUN addgroup -g 10001 clynos && adduser -D -u 10001 -G clynos clynos && mkdir /d
 COPY --from=build /clynos /usr/local/bin/clynos
 USER clynos
 EXPOSE 2222
-ENTRYPOINT ["clynos", "-host-key", "/data/ssh_host_ed25519_key"]
+ENTRYPOINT ["clynos", "-host-key", "/data/ssh_host_ed25519_key", "-startup-config", "/data/startup-config.cfg"]

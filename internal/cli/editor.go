@@ -14,7 +14,22 @@ const (
 )
 
 // TerminalSize can be updated by the SSH request handler during a session.
-type TerminalSize struct{ columns atomic.Int64 }
+type TerminalSize struct{ columns, rows atomic.Int64 }
+
+func (s *TerminalSize) SetRows(rows int) {
+	if rows > 0 {
+		s.rows.Store(int64(rows))
+	}
+}
+
+func (s *TerminalSize) Rows() int {
+	if s != nil {
+		if rows := s.rows.Load(); rows > 0 {
+			return max(2, int(rows))
+		}
+	}
+	return 24
+}
 
 func NewTerminalSize(columns int) *TerminalSize {
 	s := &TerminalSize{}
@@ -48,6 +63,8 @@ const (
 	keyHome
 	keyEnd
 	keyDelete
+	keyPageUp
+	keyPageDown
 )
 
 // Consume complete CSI/SS3 sequences, including unsupported ones, so their
@@ -92,8 +109,27 @@ func readKey(r *bufio.Reader) (key, error) {
 		return keyEnd, nil
 	case "3~":
 		return keyDelete, nil
+	case "5~":
+		return keyPageUp, nil
+	case "6~":
+		return keyPageDown, nil
 	}
 	return keyIgnored, nil
+}
+
+func readInputKey(r *bufio.Reader, skipLF *bool) (key, error) {
+	for {
+		k, err := readKey(r)
+		if err != nil {
+			return k, err
+		}
+		if *skipLF && k == '\n' {
+			*skipLF = false
+			continue
+		}
+		*skipLF = false
+		return k, nil
+	}
 }
 
 type history struct {

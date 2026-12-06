@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"clynos"
 	"clynos/internal/device"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"text/tabwriter"
@@ -13,13 +16,17 @@ import (
 
 // Session keeps command mode local to a connection. Device configuration is shared.
 type Session struct {
-	device *device.Device
-	config bool
+	device        *device.Device
+	config        bool
+	interfaceName string
 }
 
 func NewSession(d *device.Device) *Session { return &Session{device: d} }
 
 func (s *Session) Prompt() string {
+	if s.interfaceName != "" {
+		return s.device.Hostname() + "(config-if)# "
+	}
 	if s.config {
 		return s.device.Hostname() + "(config)# "
 	}
@@ -27,6 +34,9 @@ func (s *Session) Prompt() string {
 }
 
 func (s *Session) commands() []*command {
+	if s.interfaceName != "" {
+		return interfaceCommands
+	}
 	if s.config {
 		return configCommands
 	}
@@ -52,16 +62,20 @@ func (s *Session) Execute(w io.Writer, input string) (exit bool, ok bool) {
 		writeCommandError(w, input, problem)
 		return false, false
 	}
-	if len(c.children) > 0 || (c.argument != "" && len(args) == 0) {
+	if (len(c.children) > 0 && c.action == "") || (c.argument != "" && len(args) == 0) {
 		fmt.Fprint(w, "% Incomplete command.\r\n")
 		return false, false
 	}
-	if len(args) > 1 {
+	if len(args) > 1 && !c.multiple {
 		fmt.Fprint(w, "% Too many arguments.\r\n")
 		return false, false
 	}
 	switch c.action {
 	case "exit":
+		if s.interfaceName != "" {
+			s.interfaceName = ""
+			return false, true
+		}
 		if s.config {
 			s.config = false
 			return false, true
@@ -74,6 +88,29 @@ func (s *Session) Execute(w io.Writer, input string) (exit bool, ok bool) {
 		fmt.Fprint(w, "Enter configuration commands. Use 'end' or 'exit' to return.\r\n")
 	case "end":
 		s.config = false
+		s.interfaceName = ""
+	case "interface":
+		p, err := d.Interface(args[0])
+		if err != nil {
+			fmt.Fprintf(w, "%% %s\r\n", err)
+			return false, false
+		}
+		s.interfaceName = p.Name
+	case "description", "no-description":
+		text := ""
+		if c.action == "description" {
+			trimmed := strings.TrimSpace(input)
+			text = strings.TrimSpace(trimmed[len(fields[0]):])
+		}
+		if err := d.SetDescription(s.interfaceName, text); err != nil {
+			fmt.Fprintf(w, "%% %s\r\n", err)
+			return false, false
+		}
+	case "shutdown", "no-shutdown":
+		if err := d.SetShutdown(s.interfaceName, c.action == "shutdown"); err != nil {
+			fmt.Fprintf(w, "%% %s\r\n", err)
+			return false, false
+		}
 	case "hostname":
 		if err := d.SetHostname(args[0]); err != nil {
 			fmt.Fprintf(w, "%% %s\r\n", err)
@@ -81,17 +118,68 @@ func (s *Session) Execute(w io.Writer, input string) (exit bool, ok bool) {
 		}
 	case "help":
 		writeHelp(w, s.commands(), "")
+	case "running":
+		fmt.Fprint(w, strings.ReplaceAll(d.RunningConfig(), "\n", "\r\n"))
+	case "running-interface", "this":
+		name := s.interfaceName
+		if c.action == "running-interface" {
+			name = args[0]
+		}
+		text, err := d.InterfaceConfig(name)
+		if err != nil {
+			fmt.Fprintf(w, "%% %s\r\n", err)
+			return false, false
+		}
+		fmt.Fprint(w, strings.ReplaceAll(text, "\n", "\r\n"))
+	case "where":
+		fmt.Fprintf(w, "Current interface: %s\r\n", s.interfaceName)
+	case "save":
+		if err := d.SaveStartup(); err != nil {
+			fmt.Fprintf(w, "%% Unable to save startup config: %s\r\n", err)
+			return false, false
+		}
+		fmt.Fprintf(w, "Copy complete: running-config -> %s\r\n", device.StartupFilename)
+	case "dir":
+		info, err := d.StartupInfo()
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprint(w, "Directory of flash:/\r\n\r\nNo files.\r\n")
+			return false, true
+		}
+		if err != nil {
+			fmt.Fprintf(w, "%% Unable to list configuration files: %s\r\n", err)
+			return false, false
+		}
+		fmt.Fprintf(w, "Directory of flash:/\r\n\r\nSize (bytes)  Name\r\n%d  %s\r\n", info.Size(), device.StartupFilename)
+	case "cat", "startup":
+		if c.action == "cat" && args[0] != device.StartupFilename {
+			fmt.Fprintf(w, "%% File not found: %s\r\n", args[0])
+			return false, false
+		}
+		text, err := d.StartupConfig()
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(w, "%% File not found: %s\r\n", device.StartupFilename)
+			return false, false
+		}
+		if err != nil {
+			fmt.Fprintf(w, "%% Unable to read startup config: %s\r\n", err)
+			return false, false
+		}
+		fmt.Fprint(w, strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n"))
 	case "interfaces":
 		t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(t, "Interface\tStatus\tSpeed\tDescription\r")
-		for _, p := range d.Interfaces {
-			fmt.Fprintf(t, "%s\t%s\t%s\t%s\r\n", p.Name, p.Status, p.Speed, p.Description)
+		for _, p := range d.Interfaces() {
+			description := p.Description
+			if description == "" {
+				description = "--"
+			}
+			fmt.Fprintf(t, "%s\t%s\t%s\t%s\r\n", p.Name, p.Status, p.Speed, description)
 		}
 		t.Flush()
 	case "version":
 		banner := strings.TrimRight(strings.ReplaceAll(clynos.VersionBanner, "\r\n", "\n"), " \t\r\n")
 		banner = strings.ReplaceAll(banner, "\n", "\r\n")
-		fmt.Fprintf(w, "\r\n%s\r\n\r\nVersion: %s\r\nHostname: %s\r\nDevice: %s\r\nPorts: %d\r\nPlatform: %s/%s\r\n", banner, device.Version, d.Hostname(), d.Kind, len(d.Interfaces), runtime.GOOS, runtime.GOARCH)
+		fmt.Fprintf(w, "\r\n%s\r\n\r\nVersion: %s\r\nHostname: %s\r\nDevice: %s\r\nPorts: %d\r\nPlatform: %s/%s\r\n", banner, device.Version, d.Hostname(), d.Kind, len(d.Interfaces()), runtime.GOOS, runtime.GOARCH)
 	}
 	return false, true
 }
@@ -113,18 +201,13 @@ func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size
 		editor.show()
 	reading:
 		for {
-			k, err := readKey(br)
+			k, err := readInputKey(br, &skipLF)
 			if err == io.EOF {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			if skipLF && k == '\n' {
-				skipLF = false
-				continue
-			}
-			skipLF = false
 			if k == '?' && terminal {
 				prefix := string(editor.text[:editor.cursor])
 				cursor := editor.cursor
@@ -147,6 +230,7 @@ func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size
 				editor.move(len(editor.text))
 				if k == 26 {
 					session.config = false
+					session.interfaceName = ""
 					fmt.Fprint(w, "^Z\r\n")
 				} else {
 					fmt.Fprint(w, "^C\r\n")
@@ -183,7 +267,14 @@ func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size
 		}
 		line := string(editor.text)
 		history.add(line)
-		exit, _ := session.Execute(w, line)
+		var output bytes.Buffer
+		exit, ok := session.Execute(&output, line)
+		if err := writeOutput(br, w, output.String(), terminal && ok, size, &skipLF); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
 		if exit {
 			return nil
 		}

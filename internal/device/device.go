@@ -2,19 +2,114 @@ package device
 
 import (
 	"fmt"
+	"io"
 	"regexp"
+	"strings"
 	"sync"
 )
 
 const Version = "0.1.0"
 const MaxHostnameLength = 128
+const MaxDescriptionLength = 256
 
-type Interface struct{ Name, Status, Speed, Description string }
+type Interface struct {
+	Name, Status, Speed, Description string
+	Shutdown                         bool
+}
 type Device struct {
 	mu         sync.RWMutex
 	hostname   string
 	Kind       string
-	Interfaces []Interface
+	interfaces []Interface
+	startup    *startupStore
+}
+
+// Interfaces returns a copy so callers cannot change shared configuration.
+func (d *Device) Interfaces() []Interface {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return append([]Interface(nil), d.interfaces...)
+}
+
+func (d *Device) Interface(name string) (Interface, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	for _, p := range d.interfaces {
+		if strings.EqualFold(p.Name, name) {
+			return p, nil
+		}
+	}
+	return Interface{}, fmt.Errorf("unknown interface %q", name)
+}
+
+func (d *Device) updateInterface(name string, update func(*Interface)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.interfaces {
+		if strings.EqualFold(d.interfaces[i].Name, name) {
+			update(&d.interfaces[i])
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown interface %q", name)
+}
+
+func (d *Device) SetDescription(name, description string) error {
+	if len(description) > MaxDescriptionLength {
+		return fmt.Errorf("description must be at most %d characters", MaxDescriptionLength)
+	}
+	for _, c := range description {
+		if c < 32 || c > 126 {
+			return fmt.Errorf("description must contain printable ASCII characters")
+		}
+	}
+	return d.updateInterface(name, func(p *Interface) { p.Description = description })
+}
+
+func (d *Device) SetShutdown(name string, shutdown bool) error {
+	return d.updateInterface(name, func(p *Interface) {
+		p.Shutdown = shutdown
+		p.Status = "down"
+		if shutdown {
+			p.Status = "administratively down"
+		}
+	})
+}
+
+// RunningConfig renders one consistent snapshot in numeric port order.
+func (d *Device) RunningConfig() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var b strings.Builder
+	fmt.Fprintf(&b, "hostname %s\n", d.hostname)
+	for _, p := range d.interfaces {
+		b.WriteString("\n")
+		writeInterfaceConfig(&b, p)
+	}
+	return b.String()
+}
+
+// InterfaceConfig renders a single interface from a consistent snapshot.
+func (d *Device) InterfaceConfig(name string) (string, error) {
+	p, err := d.Interface(name)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	writeInterfaceConfig(&b, p)
+	return b.String(), nil
+}
+
+func writeInterfaceConfig(w io.Writer, p Interface) {
+	fmt.Fprintf(w, "interface %s\n", p.Name)
+	if p.Description != "" {
+		fmt.Fprintf(w, "  description %s\n", p.Description)
+	}
+	if p.Shutdown {
+		fmt.Fprint(w, "  shutdown\n")
+	} else {
+		fmt.Fprint(w, "  no shutdown\n")
+	}
 }
 
 var hostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
@@ -62,7 +157,11 @@ func New(hostname, kind string, ports int) (*Device, error) {
 	}
 	d := &Device{hostname: hostname, Kind: kind}
 	for i := 1; i <= ports; i++ {
-		d.Interfaces = append(d.Interfaces, Interface{fmt.Sprintf("eth%d", i), "down", "1 Gbps", "--"})
+		name, speed := fmt.Sprintf("eth%d", i), "1 Gbps"
+		if kind == "switch" {
+			name, speed = fmt.Sprintf("XGE%02d", i), "10 Gbps"
+		}
+		d.interfaces = append(d.interfaces, Interface{Name: name, Status: "down", Speed: speed})
 	}
 	return d, nil
 }

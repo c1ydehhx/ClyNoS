@@ -19,8 +19,9 @@ func main() {
 	listen := flag.String("listen", ":2222", "SSH listen address")
 	user := flag.String("user", "admin", "SSH username")
 	key := flag.String("host-key", "data/ssh_host_ed25519_key", "persistent SSH host key path")
+	startup := flag.String("startup-config", "data/startup-config.cfg", "startup configuration path")
 	flag.Parse()
-	d, err := device.New(*hostname, *kind, *ports)
+	d, err := device.NewWithStartup(*hostname, *kind, *ports, *startup)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer l.Close()
-	log.Printf("ClyNoS %s: %s (%s, %d ports), SSH %s", device.Version, d.Hostname(), d.Kind, len(d.Interfaces), l.Addr())
+	log.Printf("ClyNoS %s: %s (%s, %d ports), SSH %s", device.Version, d.Hostname(), d.Kind, len(d.Interfaces()), l.Addr())
 	if err := sshserver.Serve(ctx, l, config, d); err != nil {
 		log.Fatal(err)
 	}
