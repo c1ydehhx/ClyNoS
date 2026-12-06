@@ -57,7 +57,7 @@ vlc> show version
 
 VLC 的管理指令讀取目前快取，支援 `help`／即時 `?`、唯一前綴縮寫、方向鍵、歷史指令、長輸出分頁及 `exit`／`quit` 登出。也可透過 `ssh -p 2224 admin@localhost 'show device sw1'` 取得完整、未分頁的 JSON。尚未同步到任何設備時，清單會顯示 `No synchronized devices.`。
 
-VLC 使用獨立的 `vlc-data` volume 保存 SSH host key，重建容器後維持相同金鑰；刪除該 volume 後會重新產生。VLC 快取仍由 polling／event 建立，與此 SSH 金鑰的持久化分開。
+VLC 預設將 SSH host key 存在容器內，重啟同一個容器會沿用金鑰，重建容器則重新產生。啟用 `compose.persist.yaml` 後，改以獨立的 `vlc-data` volume 保存金鑰。VLC 快取仍由 polling／event 建立，與此 SSH 金鑰的儲存分開。
 
 Snapshot 的 JSON 表示例如：
 
@@ -175,7 +175,52 @@ Core-SW1>
 
 hostname 保留輸入的大小寫，沿用啟動參數的名稱驗證規則。變更立即套用於設備的執行中設定；其他 SSH 連線會在下一次顯示提示字元或執行 `show version` 時看到新名稱。各個 SSH session 的模式彼此獨立，新連線一律從一般模式開始。單次 SSH exec 也從一般模式開始，需要更名時請使用互動 shell。
 
-running configuration 反映目前的記憶體設定。使用 `copy run start` 後，設備會在下次啟動時自動載入 startup configuration；未儲存的變更則不會在重啟後保留。若尚無 startup config，會使用 `-hostname` 與介面預設值。
+running configuration 反映目前的記憶體設定。使用 `copy run start` 後，設備會在下次啟動時自動載入 startup configuration；未儲存的變更則不會在重啟後保留。首次啟動若尚無 startup config，會依 `-hostname` 與硬體規格建立並儲存預設設定。
+
+## Hardware profile
+
+switch 可在建立時定義多組速率與介面數量。Compose 使用 JSON 格式的 `CLYNOS_HARDWARE_PROFILE` 環境變數，例如 48 個 100 Gbps 加上 4 個 1 Gbps：
+
+```yaml
+services:
+  switch:
+    environment:
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":100,"count":48},{"speed_gbps":1,"count":4}]}
+```
+
+| 速率 | 介面前綴 |
+| --- | --- |
+| 1 Gbps | GE |
+| 10 Gbps | XGE |
+| 40 Gbps | FGE |
+| 100 Gbps | HGE |
+| 400 Gbps | FHGE |
+| 800 Gbps | EHGE |
+
+各速率獨立由 `01` 編號，因此上述規格產生 `HGE01`–`HGE48` 與 `GE01`–`GE04`。輸出依 `port_groups` 的順序排列，同速率若分成多組，編號會接續。每組數量必須為正整數，全部介面合計上限為 256；超過 99 時會使用 `100` 等編號。未知速率、欄位或無效 JSON 會停止啟動並回報錯誤。
+
+亦可透過 CLI 指定相同 JSON，`-hardware-profile` 優先於環境變數：
+
+```sh
+go run ./cmd/clynos -hostname sw1 -hardware-profile '{"port_groups":[{"speed_gbps":100,"count":48},{"speed_gbps":10,"count":4}]}'
+```
+
+profile 僅適用於 switch，不能與非零的 `-ports` 同時使用。未設定 profile 時，switch 沿用 `-ports`（預設 8 個 10 Gbps）；host 維持 `eth1`、`eth2`（預設 2 個 1 Gbps）。主 `compose.yaml` 已設定 48 個 100 Gbps 加上 4 個 1 Gbps，共 52 個介面。
+
+專案另提供 [compose.hardware.yaml](compose.hardware.yaml)，可在獨立 project 建立 48 個 100 Gbps 加上 4 個 1 Gbps 的範例：
+
+```sh
+docker compose -f compose.yaml -f compose.hardware.yaml -p clynos-hardware up --build -d
+ssh -p 3222 admin@localhost   # switch：HGE01–HGE48、GE01–GE04
+ssh -p 3223 admin@localhost   # host
+ssh -p 3224 admin@localhost   # VLC，gRPC 使用 localhost:51052
+docker compose -f compose.yaml -f compose.hardware.yaml -p clynos-hardware down
+```
+
+此範例需要 Docker Compose 2.24.4 以上。首次啟動且容器的 `/data` 中沒有 `startup-config.cfg` 時，設備會建立 hostname 與全部介面的 `no shutdown` 設定，登入後立即可用 `dir`、`show start` 或 `cat startup-config.cfg` 查看。介面速率由 profile 決定，無須寫在 startup config 中；CLI 顯示與 VLC 同步均使用同一組介面。
+
+已有的 startup config 會保留並載入。若修改 profile 後，舊設定含有已不存在的介面，啟動會失敗並指出該設定行，不會覆蓋舊檔。預設不使用資料 volume，重建容器會依新規格重新建立設定；若啟用了持久化，請為不同硬體規格使用獨立 project／volume，或先調整已儲存設定再切換規格。
 
 ## Running configuration 與介面設定
 
@@ -202,7 +247,7 @@ Current interface: XGE07
 
 `show this` 與 `where` 只在介面設定模式提供，並使用本次 session 選取的介面；各 SSH session 的選取彼此獨立。在介面模式中，`show` 可縮寫為 `sho`，避免與 `shutdown` 的 `sh` 前綴產生歧義。
 
-switch 的介面使用 `XGE01`、`XGE02` 等名稱，標稱速率為 10 Gbps；host 維持 `eth1`、`eth2` 等名稱及 1 Gbps。介面名稱不分大小寫，且只能選取設備既有的 port，不能透過指令建立額外介面。
+switch 未指定 hardware profile 時，介面使用 `XGE01`、`XGE02` 等名稱，標稱速率為 10 Gbps；指定 profile 時依各速率前綴命名。host 維持 `eth1`、`eth2` 等名稱及 1 Gbps。介面名稱不分大小寫，且只能選取設備既有的 port，不能透過指令建立額外介面。
 
 ```text
 sw1> conf t
@@ -256,11 +301,11 @@ interface XGE01
 ...
 ```
 
-`dir` 顯示設定儲存區中此檔案的大小，尚未儲存時會顯示 `No files.`。`cat startup-config.cfg` 或 `show startup-config`（`show start`）讀取已存檔內容；後續的 running-config 變更不會改動此檔案，直到再次執行 `copy run start`。長輸出沿用內建分頁器。
+`dir` 顯示設定儲存區中此檔案的大小。首次啟動即會建立預設 startup config；若執行中從外部移除檔案，才會顯示 `No files.`。`cat startup-config.cfg` 或 `show startup-config`（`show start`）讀取已存檔內容；後續的 running-config 變更不會改動此檔案，直到再次執行 `copy run start`。長輸出沿用內建分頁器。
 
-本機預設儲存路徑是 `data/startup-config.cfg`，可使用 `-startup-config` 指定路徑。容器內使用 `/data/startup-config.cfg`，與 SSH host key 一同保存在各設備獨立的 named volume 中，重啟或重建容器後仍可載入。儲存檔權限為 `0600`。
+本機預設儲存路徑是 `data/startup-config.cfg`，可使用 `-startup-config` 指定路徑。容器內使用 `/data/startup-config.cfg`，預設與 SSH host key 一同存在容器的檔案系統中。重啟同一個容器仍可載入，移除或重建容器後則重新建立預設設定。若需要重建後保留資料，可啟用下方的 `compose.persist.yaml`，將各設備的 `/data` 掛載至獨立的 named volume。儲存檔權限為 `0600`。
 
-設備啟動時，已儲存的 hostname 與介面設定會覆蓋啟動預設值。設備類型與 port 數量仍由啟動參數決定；若儲存檔包含不存在的介面、無效指令或無法讀取，程式會明確回報錯誤並停止啟動，避免只載入部分設定。刪除 named volume（例如 `docker compose down -v`）也會刪除其中的 startup config。
+設備啟動時，已儲存的 hostname 與介面設定會覆蓋啟動預設值。設備類型、介面名稱、數量與速率仍由啟動參數／hardware profile 決定；若儲存檔包含不存在的介面、無效指令或無法讀取，程式會明確回報錯誤並停止啟動，避免只載入部分設定。啟用持久化時，刪除對應 named volume 也會刪除其中的 startup config，下次啟動會重新建立預設設定。
 
 ## 內建分頁器
 
@@ -289,9 +334,10 @@ ssh -p 2222 admin@localhost 'show run' > running.conf
 | `-hostname` | `clynos` | 提示字元及設備名稱 |
 | `-type` | `switch` | `host` 或 `switch` |
 | `-ports` | `0`（自動） | host 預設 2、switch 預設 8；可指定 1–256 |
+| `-hardware-profile` | `CLYNOS_HARDWARE_PROFILE`，未設定時為空 | switch 的 JSON port groups；各組指定 `speed_gbps` 與 `count` |
 | `-listen` | `:2222` | SSH 位址 |
 | `-user` | `admin` | SSH 登入帳號 |
-| `-host-key` | `data/ssh_host_ed25519_key` | 自動產生並持久保存的 Ed25519 host key |
+| `-host-key` | `data/ssh_host_ed25519_key` | 自動產生並儲存的 Ed25519 host key |
 | `-startup-config` | `data/startup-config.cfg` | 啟動時載入及 `copy run start` 儲存的設定檔路徑 |
 
 預設 SSH 帳號為 `admin`，密碼為 `1qaz@WSX`，可直接登入。若需自訂密碼，可設定非空的 `CLYNOS_PASSWORD` 環境變數；未設定或為空時使用預設密碼。每個設備使用獨立 host key。hostname 為 1–128 個英數字、點、底線 `_` 或連字號，首字需為英數字。例如 `FAB63_R3_X01-D4815-28-32-LTOR-NS` 可正常用於啟動參數與設定模式。
@@ -300,15 +346,24 @@ ssh -p 2222 admin@localhost 'show run' > running.conf
 
 ```sh
 docker compose up --build -d
-ssh -p 2222 admin@localhost   # sw1，8 ports
+ssh -p 2222 admin@localhost   # sw1，52 ports（HGE01–HGE48、GE01–GE04）
 ssh -p 2223 admin@localhost   # host1，2 ports
 ```
 
-Compose 將 SSH 綁定本機 loopback。容器使用非 root 帳號，host key 保存在各自的 named volume；可修改 Compose 以增加設備、port 數量與 SSH 對外連接埠。
+Compose 將 SSH 綁定本機 loopback。容器使用非 root 帳號，預設不掛載資料 volume；startup config 與 SSH host key 只存在容器內。`docker compose restart` 會保留檔案，`docker compose down` 或重建容器則會移除檔案。VLC 的設備清單仍以唯讀方式掛載 `config/devices.json`。
 
 ```sh
 docker compose down
 ```
+
+需要持久化時，可額外載入 `compose.persist.yaml`，讓 switch、host 與 VLC 各自使用獨立的 `/data` volume；啟動及停止時請使用相同的 Compose 檔案組合：
+
+```sh
+docker compose -f compose.yaml -f compose.persist.yaml up --build -d
+docker compose -f compose.yaml -f compose.persist.yaml down
+```
+
+此選項會沿用同一 project 原有的 `switch-data`、`host-data`、`vlc-data` volumes；預設模式不會讀取或刪除這些 volumes。切換模式會重建容器，不會自動搬移容器內的檔案。
 
 ## 驗證
 
@@ -324,15 +379,25 @@ go vet ./...
 需要 Docker daemon、Docker Compose 2.24.4 以上、Python 3 與 OpenSSH client，並確保本機 12222、12223、12224、15052 未被占用。以下使用獨立的測試 Compose project、測試連接埠與預設帳號密碼，可與一般實驗環境同時執行：
 
 ```sh
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.yaml -p clynos-validation up --build -d
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f tests/compose.smoke.yaml -p clynos-validation up --build -d
 python3 tests/docker_smoke.py
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.yaml -p clynos-validation down -v
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f tests/compose.smoke.yaml -p clynos-validation down -v
 ```
 
-測試會驗證兩台設備的 SSH exec、PTY shell、介面數量、自訂版本標示、help 提示字元位置、問號說明與指令縮寫、設定模式與 hostname 更名限制、底線與 128／129 字元邊界、游標編輯與歷史指令、跨連線名稱共用、錯誤密碼拒絕、未知指令退出碼、非 root UID 與私鑰權限，並透過實際重啟與強制重建測試容器，確認 startup config 與 host key 持久化、已儲存設定還原及未儲存設定捨棄。執行期間會短暫中斷此測試 project 的 SSH 連線。最後的清理指令只移除此測試 project 的容器、網路與 volumes。
+回歸測試明確啟用持久化，override 固定使用 8 個 10 Gbps switch 介面，與主 Compose 的 52 埠規格分開。測試會驗證兩台設備的 SSH exec、PTY shell、介面數量、自訂版本標示、help 提示字元位置、問號說明與指令縮寫、設定模式與 hostname 更名限制、底線與 128／129 字元邊界、游標編輯與歷史指令、跨連線名稱共用、錯誤密碼拒絕、未知指令退出碼、非 root UID 與私鑰權限，並透過實際重啟與強制重建測試容器，確認 startup config 與 host key 持久化、已儲存設定還原及未儲存設定捨棄。執行期間會短暫中斷此測試 project 的 SSH 連線。最後的清理指令只移除此測試 project 的容器、網路與 volumes。
 
 VLC 測試另外涵蓋雙管道同步、僅使用 polling 的 host、事件去重與舊 revision、設備重啟後 boot／revision 重設、舊 boot 拒絕、設備離線恢復，以及 VLC 停機時設備 CLI 仍可操作並在重啟後恢復同步，以及 VLC SSH 的驗證、唯讀查詢、互動說明、分頁與 host key 持久化。Go 整合測試將下一次 poll 設為一小時後，再透過真實 SSH 下 shutdown，獨立證明 event 路徑可更新 VLC。
 
+Hardware profile 的 Docker 整合測試明確啟用持久化，使用上述 52 埠範例與獨立 project，驗證預設 startup config、各速率顯示、跨速率介面設定、VLC 同步及重啟／重建後的設定還原。需要本機 3222、3223、3224、51052 未被占用，且測試 project 沒有既有資料：
+
+```sh
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f compose.hardware.yaml -p clynos-hardware-validation up --build -d
+python3 tests/hardware_smoke.py
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f compose.hardware.yaml -p clynos-hardware-validation down -v
+```
+
+Go 測試另涵蓋全部六種速率前綴、同速率分組編號、256 埠邊界、無效 profile、首次開機並行建立、既有設定保護，以及 52 埠設備透過真實 SSH／gRPC event 更新 VLC。
+
 ## 後續階段
 
-目前介面狀態仍為模擬資料，未停用的介面顯示 `down`，停用的介面顯示 `administratively down`；速率為設備類型對應的標稱值。VLC 目前負責介面管理狀態同步；拓樸、TX/RX queues、封包 polling／stream 與 Docker 網路介面連接留待後續階段。後續可在設備模型之外加入 VLC transport，讓介面狀態與實際虛擬連線同步。
+目前介面狀態仍為模擬資料，未停用的介面顯示 `down`，停用的介面顯示 `administratively down`；速率為 hardware profile 或設備預設的標稱值。VLC 目前負責介面管理狀態同步；拓樸、TX/RX queues、封包 polling／stream 與 Docker 網路介面連接留待後續階段。後續可在設備模型之外加入 VLC transport，讓介面狀態與實際虛擬連線同步。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run against the clynos-validation Compose project using the default credentials."""
+"""Run against clynos-validation with compose.persist.yaml and default credentials."""
 import os
 import json
 import uuid
@@ -10,7 +10,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = dict(os.environ, CLYNOS_PASSWORD="1qaz@WSX")
-COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "tests/compose.smoke.yaml",
+COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "compose.persist.yaml", "-f", "tests/compose.smoke.yaml",
            "-p", "clynos-validation"]
 
 
@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix="clynos-ssh-") as directory:
         first = port_name(hostname, 1)
         other = port_name(hostname, 7 if hostname == "sw1" else 2)
         result = ssh(port, "dir")
-        assert result.returncode == 0 and "No files" in result.stdout, result
+        assert result.returncode == 0 and "startup-config.cfg" in result.stdout, result
         transcript = (f"conf t\rhostname Saved-{hostname}\rint {first}\r"
                       f"description Saved first interface\rshutdown\rint {other}\r"
                       "description Saved other interface\rno shutdown\rend\rquit\r")

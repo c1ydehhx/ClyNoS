@@ -1,11 +1,12 @@
 package device
 
 import (
-	"github.com/google/uuid"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestDeviceIDValidation(t *testing.T) {

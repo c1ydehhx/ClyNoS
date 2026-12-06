@@ -1,0 +1,13 @@
+# Optional persistence for startup configurations and SSH host keys:
+# docker compose -f compose.yaml -f compose.persist.yaml up --build -d
+services:
+  vlc:
+    volumes: ["vlc-data:/data"]
+  switch:
+    volumes: ["switch-data:/data"]
+  host:
+    volumes: ["host-data:/data"]
+volumes:
+  vlc-data:
+  switch-data:
+  host-data:

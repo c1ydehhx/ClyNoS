@@ -1,7 +1,6 @@
 package device
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +17,8 @@ func TestStartupSaveAndBoot(t *testing.T) {
 	if d.Hostname() != "from-flags" {
 		t.Fatal("missing startup config must use flags")
 	}
-	if _, err := d.StartupInfo(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+	if initial, err := d.StartupConfig(); err != nil || initial != d.RunningConfig() {
+		t.Fatalf("first boot must persist defaults: %q, %v", initial, err)
 	}
 	d.SetHostname("Saved_SW1")
 	d.SetDescription("XGE04", "Interface 04  to ClyNoS-SW02")
