@@ -17,6 +17,13 @@ import (
 	"time"
 )
 
+func Password() string {
+	if value := os.Getenv("CLYNOS_PASSWORD"); value != "" {
+		return value
+	}
+	return "1qaz@WSX"
+}
+
 func HostKey(path string) (ssh.Signer, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
@@ -63,6 +70,11 @@ func Config(user, password string, signer ssh.Signer) (*ssh.ServerConfig, error)
 	return c, nil
 }
 func Serve(ctx context.Context, l net.Listener, c *ssh.ServerConfig, d *device.Device) error {
+	return ServeSessions(ctx, l, c, func() cli.CommandSession { return cli.NewSession(d) })
+}
+
+// ServeSessions creates an independent CLI for every SSH shell or exec channel.
+func ServeSessions(ctx context.Context, l net.Listener, c *ssh.ServerConfig, newSession func() cli.CommandSession) error {
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	defer close(done)
@@ -169,13 +181,14 @@ func Serve(ctx context.Context, l net.Listener, c *ssh.ServerConfig, d *device.D
 							req.Reply(true, nil)
 							go func() {
 								defer channel.Close()
+								session := newSession()
 								status := uint32(0)
 								if req.Type == "shell" {
-									if cli.RunWithSize(channel, channel, d, terminal, size) != nil {
+									if cli.RunSession(channel, channel, session, terminal, size) != nil {
 										status = 1
 									}
 								} else {
-									_, ok := cli.Execute(channel, d, command)
+									_, ok := session.Execute(channel, command)
 									if !ok {
 										status = 1
 									}

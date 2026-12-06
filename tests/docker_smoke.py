@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run against the clynos-validation Compose project using the default credentials."""
 import os
+import json
+import uuid
 import pathlib
 import subprocess
 import tempfile
@@ -159,6 +161,9 @@ with tempfile.TemporaryDirectory(prefix="clynos-ssh-") as directory:
         assert f"interface {interface}\n  no shutdown\n" in result.stdout, result.stdout
         print(f"PASS {hostname}: scoped show run, show this/where, interface selection isolation, running config and pager")
 
+    result = ssh(12224, "show version")
+    assert result.returncode == 0 and "Virtual Link Controller" in result.stdout, result
+
     for service, port, hostname, count in (("switch", 12222, "sw1", 8), ("host", 12223, "host1", 2)):
         verify(port, hostname, count)
         verify_configuration(port, hostname)
@@ -220,5 +225,122 @@ with tempfile.TemporaryDirectory(prefix="clynos-ssh-") as directory:
     result = run(COMPOSE + ["up", "-d", "--force-recreate"])
     assert result.returncode == 0, result.stderr
     verify_saved_boot()
+    result = ssh(12224, "show version")
+    assert result.returncode == 0 and "Virtual Link Controller" in result.stdout, result
     assert (pathlib.Path(directory) / "known_hosts").read_text() == known_before
     print("PASS container recreation: startup config and SSH host keys persisted; UID 10001 and file permissions 600")
+
+    def vlc_rpc(args, payload=None):
+        return run(COMPOSE + ["exec", "-T", "vlc", "vlcctl", "-timeout", "1s"] + args,
+                   input=None if payload is None else json.dumps(payload))
+
+    def direct_snapshot(device_id):
+        service = "switch" if device_id == "sw1" else "host"
+        deadline = time.monotonic() + 6
+        while True:
+            result = vlc_rpc(["-address", f"{service}:50051", "snapshot"])
+            if result.returncode == 0 or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        assert result.returncode == 0, result.stderr
+        snapshot = json.loads(result.stdout)
+        assert snapshot["device_id"] == device_id and uuid.UUID(snapshot["boot_id"]).version == 4
+        assert all(isinstance(p["revision"], str) and int(p["revision"]) > 0 for p in snapshot["interfaces"])
+        return snapshot
+
+    def wait_cached(expected, seconds=12):
+        deadline = time.monotonic() + seconds
+        while True:
+            result = vlc_rpc(["get", expected["device_id"]])
+            if result.returncode == 0:
+                snapshot = json.loads(result.stdout)
+                if snapshot == expected:
+                    return snapshot
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"VLC did not converge: expected={expected}, result={result}")
+            time.sleep(0.1)
+
+    old_boots = {}
+    for device_id, port in (("sw1", 12222), ("host1", 12223)):
+        initial = direct_snapshot(device_id)
+        wait_cached(initial)
+        assert initial["hostname"] == f"Saved-{device_id}", initial
+        old_boots[device_id] = initial["boot_id"]
+        interface = "XGE01" if device_id == "sw1" else "eth1"
+        result = ssh(port, interactive=True,
+                     input_text=f"conf t\rint {interface}\rno shutdown\rend\rquit\r")
+        assert result.returncode == 0, result
+        expected = direct_snapshot(device_id)
+        assert expected["interfaces"][0]["revision"] == "2", expected
+        assert expected["interfaces"][0]["admin_state"] == "ADMIN_STATE_UP", expected
+        wait_cached(expected, seconds=3 if device_id == "sw1" else 8)
+        if device_id == "sw1":
+            stale = {"device_id": device_id, "boot_id": expected["boot_id"], "interface": initial["interfaces"][0]}
+            result = vlc_rpc(["event"], stale)
+            assert result.returncode == 0 and json.loads(result.stdout)["applied"] is False, result
+            duplicate = {"device_id": device_id, "boot_id": expected["boot_id"], "interface": expected["interfaces"][0]}
+            result = vlc_rpc(["event"], duplicate)
+            assert result.returncode == 0 and json.loads(result.stdout)["applied"] is False, result
+            wait_cached(expected)
+    result = vlc_rpc(["list"])
+    assert result.returncode == 0 and {d["device_id"] for d in json.loads(result.stdout)["devices"]} == {"sw1", "host1"}, result
+    print("PASS VLC: stable device IDs, UUID boots, string revisions, event updates, poll-only host, stale/duplicate events")
+
+    result = run(COMPOSE + ["restart", "switch", "host"])
+    assert result.returncode == 0, result.stderr
+    for device_id in ("sw1", "host1"):
+        expected = direct_snapshot(device_id)
+        assert expected["boot_id"] != old_boots[device_id], expected
+        assert expected["interfaces"][0]["revision"] == "1" and expected["interfaces"][0]["admin_state"] == "ADMIN_STATE_DOWN", expected
+        wait_cached(expected)
+        stale = {"device_id": device_id, "boot_id": old_boots[device_id],
+                 "interface": {"interface_id": expected["interfaces"][0]["interface_id"], "admin_state": "ADMIN_STATE_UP", "revision": "999999"}}
+        result = vlc_rpc(["event"], stale)
+        assert result.returncode != 0 and "FailedPrecondition" in result.stderr, result
+        wait_cached(expected)
+    print("PASS VLC device reboot: new boot_id/revision reset accepted; delayed old-boot events rejected")
+
+    cached_host = direct_snapshot("host1")
+    result = run(COMPOSE + ["stop", "host"])
+    assert result.returncode == 0, result.stderr
+    wait_cached(cached_host)
+    result = run(COMPOSE + ["start", "host"])
+    assert result.returncode == 0, result.stderr
+    restored_host = direct_snapshot("host1")
+    assert restored_host["boot_id"] != cached_host["boot_id"], restored_host
+    wait_cached(restored_host)
+    print("PASS VLC polling recovery: unavailable device retained as last-known state, reconnect discovers new boot")
+
+    result = run(COMPOSE + ["stop", "vlc"])
+    assert result.returncode == 0, result.stderr
+    result = ssh(12222, interactive=True,
+                 input_text="conf t\rint XGE01\rno shutdown\rshutdown\rno shutdown\rend\rquit\r")
+    assert result.returncode == 0 and "Unknown command" not in result.stdout, result
+    result = run(COMPOSE + ["start", "vlc"])
+    assert result.returncode == 0, result.stderr
+    recovered = direct_snapshot("sw1")
+    assert recovered["interfaces"][0]["revision"] == "4" and recovered["interfaces"][0]["admin_state"] == "ADMIN_STATE_UP", recovered
+    wait_cached(recovered)
+    wait_cached(direct_snapshot("host1"))
+    print("PASS VLC restart: CLI remains usable during outage; poll/event reconnection converges to latest state")
+
+    result = ssh(12224, "show devices")
+    assert result.returncode == 0 and "sw1" in result.stdout and "host1" in result.stdout, result
+    result = ssh(12224, "show device sw1")
+    assert result.returncode == 0 and json.loads(result.stdout) == recovered, result
+    result = ssh(12224, "sh int bri")
+    assert result.returncode == 0 and "ADMIN_STATE_UP" in result.stdout and "Revision" in result.stdout, result
+    result = ssh(12224, "uname -a")
+    assert result.returncode == 1 and "Unknown command" in result.stdout, result
+    ENV["CLYNOS_TEST_PASSWORD"] = "wrong-password"
+    result = ssh(12224, "show devices")
+    assert result.returncode == 255 and "Permission denied" in result.stderr, result
+    ENV["CLYNOS_TEST_PASSWORD"] = ENV["CLYNOS_PASSWORD"]
+    result = ssh(12224, interactive=True,
+                 input_text="?show devices\rshow device sw1\rGqsh int bri\rquit\r")
+    assert result.returncode == 0 and "vlc> " in result.stdout and "Unknown command" not in result.stdout, result
+    assert "--More--" in result.stdout and "(END)" in result.stdout, result.stdout
+    assert "\x1b[?25h\x1b[?1049l" in result.stdout, result.stdout
+    result = run(COMPOSE + ["exec", "-T", "vlc", "stat", "-c", "%a", "/data/ssh_host_ed25519_key"])
+    assert result.returncode == 0 and result.stdout.strip() == "600", result
+    print("PASS VLC SSH: authentication, cached device/interface queries, PTY help/pager, persistent host key across recreation/restart")

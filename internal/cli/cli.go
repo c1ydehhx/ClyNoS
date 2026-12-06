@@ -23,6 +23,17 @@ type Session struct {
 
 func NewSession(d *device.Device) *Session { return &Session{device: d} }
 
+// CommandSession lets device and controller CLIs share editing, history and paging.
+type CommandSession interface {
+	Prompt() string
+	Execute(io.Writer, string) (bool, bool)
+	Help(io.Writer, string) bool
+	ResetMode()
+}
+
+func (s *Session) Help(w io.Writer, input string) bool { return writeHelp(w, s.commands(), input) }
+func (s *Session) ResetMode()                          { s.config = false; s.interfaceName = "" }
+
 func (s *Session) Prompt() string {
 	if s.interfaceName != "" {
 		return s.device.Hostname() + "(config-if)# "
@@ -177,11 +188,15 @@ func (s *Session) Execute(w io.Writer, input string) (exit bool, ok bool) {
 		}
 		t.Flush()
 	case "version":
-		banner := strings.TrimRight(strings.ReplaceAll(clynos.VersionBanner, "\r\n", "\n"), " \t\r\n")
-		banner = strings.ReplaceAll(banner, "\n", "\r\n")
+		banner := versionBanner()
 		fmt.Fprintf(w, "\r\n%s\r\n\r\nVersion: %s\r\nHostname: %s\r\nDevice: %s\r\nPorts: %d\r\nPlatform: %s/%s\r\n", banner, device.Version, d.Hostname(), d.Kind, len(d.Interfaces()), runtime.GOOS, runtime.GOARCH)
 	}
 	return false, true
+}
+
+func versionBanner() string {
+	banner := strings.TrimRight(strings.ReplaceAll(clynos.VersionBanner, "\r\n", "\n"), " \t\r\n")
+	return strings.ReplaceAll(banner, "\n", "\r\n")
 }
 
 // Run starts a CLI session using a default terminal width of 80 columns.
@@ -191,8 +206,11 @@ func Run(r io.Reader, w io.Writer, d *device.Device, terminal bool) error {
 
 // RunWithSize edits input using the SSH client's terminal dimensions.
 func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size *TerminalSize) error {
+	return RunSession(r, w, NewSession(d), terminal, size)
+}
+
+func RunSession(r io.Reader, w io.Writer, session CommandSession, terminal bool, size *TerminalSize) error {
 	br := bufio.NewReader(r)
-	session := NewSession(d)
 	history := &history{}
 	skipLF := false
 	fmt.Fprint(w, "Welcome to ClyNoS. Type 'help' for commands.\r\n")
@@ -213,7 +231,7 @@ func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size
 				cursor := editor.cursor
 				editor.move(len(editor.text))
 				fmt.Fprint(w, "?\r\n")
-				writeHelp(w, session.commands(), prefix)
+				session.Help(w, prefix)
 				editor.prompt = session.Prompt()
 				editor.cursor = cursor
 				editor.show()
@@ -229,8 +247,7 @@ func RunWithSize(r io.Reader, w io.Writer, d *device.Device, terminal bool, size
 			case 3, 26:
 				editor.move(len(editor.text))
 				if k == 26 {
-					session.config = false
-					session.interfaceName = ""
+					session.ResetMode()
 					fmt.Fprint(w, "^Z\r\n")
 				} else {
 					fmt.Fprint(w, "^C\r\n")

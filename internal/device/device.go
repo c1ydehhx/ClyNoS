@@ -2,6 +2,7 @@ package device
 
 import (
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"regexp"
 	"strings"
@@ -10,18 +11,22 @@ import (
 
 const Version = "0.1.0"
 const MaxHostnameLength = 128
+const MaxDeviceIDLength = 128
 const MaxDescriptionLength = 256
 
 type Interface struct {
 	Name, Status, Speed, Description string
 	Shutdown                         bool
+	Revision                         uint64
 }
 type Device struct {
-	mu         sync.RWMutex
-	hostname   string
-	Kind       string
-	interfaces []Interface
-	startup    *startupStore
+	mu               sync.RWMutex
+	hostname         string
+	Kind             string
+	interfaces       []Interface
+	startup          *startupStore
+	deviceID, bootID string
+	changes          chan struct{}
 }
 
 // Interfaces returns a copy so callers cannot change shared configuration.
@@ -42,12 +47,24 @@ func (d *Device) Interface(name string) (Interface, error) {
 	return Interface{}, fmt.Errorf("unknown interface %q", name)
 }
 
-func (d *Device) updateInterface(name string, update func(*Interface)) error {
+func (d *Device) updateInterface(name string, update func(*Interface) bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for i := range d.interfaces {
 		if strings.EqualFold(d.interfaces[i].Name, name) {
-			update(&d.interfaces[i])
+			next := d.interfaces[i]
+			if !update(&next) {
+				return nil
+			}
+			if next.Revision == ^uint64(0) {
+				return fmt.Errorf("interface revision exhausted")
+			}
+			next.Revision++
+			d.interfaces[i] = next
+			select {
+			case d.changes <- struct{}{}:
+			default:
+			}
 			return nil
 		}
 	}
@@ -63,16 +80,26 @@ func (d *Device) SetDescription(name, description string) error {
 			return fmt.Errorf("description must contain printable ASCII characters")
 		}
 	}
-	return d.updateInterface(name, func(p *Interface) { p.Description = description })
+	return d.updateInterface(name, func(p *Interface) bool {
+		if p.Description == description {
+			return false
+		}
+		p.Description = description
+		return true
+	})
 }
 
 func (d *Device) SetShutdown(name string, shutdown bool) error {
-	return d.updateInterface(name, func(p *Interface) {
+	return d.updateInterface(name, func(p *Interface) bool {
+		if p.Shutdown == shutdown {
+			return false
+		}
 		p.Shutdown = shutdown
 		p.Status = "down"
 		if shutdown {
 			p.Status = "administratively down"
 		}
+		return true
 	})
 }
 
@@ -112,11 +139,21 @@ func writeInterfaceConfig(w io.Writer, p Interface) {
 	}
 }
 
-var hostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+var identifierPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 func validateHostname(hostname string) error {
-	if len(hostname) > MaxHostnameLength || !hostnamePattern.MatchString(hostname) {
-		return fmt.Errorf("invalid hostname %q: use 1-%d letters, digits, dots, underscores or hyphens, starting with a letter or digit", hostname, MaxHostnameLength)
+	return validateIdentifier("hostname", hostname, MaxHostnameLength)
+}
+
+func validateDeviceID(id string) error {
+	return validateIdentifier("device_id", id, MaxDeviceIDLength)
+}
+
+// Share the current character rules while keeping each field's validation and
+// length limit independent.
+func validateIdentifier(field, value string, maxLength int) error {
+	if len(value) > maxLength || !identifierPattern.MatchString(value) {
+		return fmt.Errorf("invalid %s %q: use 1-%d letters, digits, dots, underscores or hyphens, starting with a letter or digit", field, value, maxLength)
 	}
 	return nil
 }
@@ -139,6 +176,13 @@ func (d *Device) SetHostname(hostname string) error {
 }
 
 func New(hostname, kind string, ports int) (*Device, error) {
+	return NewWithIdentity(hostname, hostname, kind, ports)
+}
+
+func NewWithIdentity(id, hostname, kind string, ports int) (*Device, error) {
+	if err := validateDeviceID(id); err != nil {
+		return nil, err
+	}
 	if err := validateHostname(hostname); err != nil {
 		return nil, err
 	}
@@ -155,13 +199,17 @@ func New(hostname, kind string, ports int) (*Device, error) {
 	if ports < 1 || ports > 256 {
 		return nil, fmt.Errorf("ports must be between 1 and 256")
 	}
-	d := &Device{hostname: hostname, Kind: kind}
+	boot, err := uuid.NewRandom()
+	if err != nil {
+		return nil, err
+	}
+	d := &Device{hostname: hostname, Kind: kind, deviceID: id, bootID: boot.String(), changes: make(chan struct{}, 1)}
 	for i := 1; i <= ports; i++ {
 		name, speed := fmt.Sprintf("eth%d", i), "1 Gbps"
 		if kind == "switch" {
 			name, speed = fmt.Sprintf("XGE%02d", i), "10 Gbps"
 		}
-		d.interfaces = append(d.interfaces, Interface{Name: name, Status: "down", Speed: speed})
+		d.interfaces = append(d.interfaces, Interface{Name: name, Status: "down", Speed: speed, Revision: 1})
 	}
 	return d, nil
 }

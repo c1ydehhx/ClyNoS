@@ -1,18 +1,29 @@
 services:
+  vlc:
+    build: .
+    entrypoint: ["vlc"]
+    command: ["-devices", "/etc/clynos/devices.json", "-poll-interval", "5s", "-host-key", "/data/ssh_host_ed25519_key"]
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    ports: ["127.0.0.1:50052:50052", "127.0.0.1:2224:2224"]
+    volumes: ["./config/devices.json:/etc/clynos/devices.json:ro", "vlc-data:/data"]
   switch:
     build: .
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
-    command: ["-hostname", "sw1", "-type", "switch", "-ports", "8"]
+    command: ["-device-id", "sw1", "-hostname", "sw1", "-type", "switch", "-ports", "8", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
     ports: ["127.0.0.1:2222:2222"]
     volumes: ["switch-data:/data"]
   host:
     build: .
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
-    command: ["-hostname", "host1", "-type", "host"]
+    command: ["-device-id", "host1", "-hostname", "host1", "-type", "host", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
     ports: ["127.0.0.1:2223:2222"]
     volumes: ["host-data:/data"]
 volumes:
+  vlc-data:
   switch-data:
   host-data:
