@@ -1,0 +1,18 @@
+services:
+  switch:
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    command: ["-hostname", "sw1", "-type", "switch", "-ports", "8"]
+    ports: ["127.0.0.1:2222:2222"]
+    volumes: ["switch-data:/data"]
+  host:
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    command: ["-hostname", "host1", "-type", "host"]
+    ports: ["127.0.0.1:2223:2222"]
+    volumes: ["host-data:/data"]
+volumes:
+  switch-data:
+  host-data:

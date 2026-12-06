@@ -1,0 +1,6 @@
+# Keep smoke tests separate from the normal lab on ports 2222/2223.
+services:
+  switch:
+    ports: !override ["127.0.0.1:12222:2222"]
+  host:
+    ports: !override ["127.0.0.1:12223:2222"]

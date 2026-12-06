@@ -1,0 +1,6 @@
+.env
+/data/
+/clynos
+coverage.out
+plan.md
+.env.example
