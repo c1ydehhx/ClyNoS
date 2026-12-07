@@ -4,6 +4,7 @@ type InterfaceState struct {
 	InterfaceID string
 	Shutdown    bool
 	Revision    uint64
+	SpeedKbps   uint64
 }
 type StateSnapshot struct {
 	DeviceID, Hostname, BootID string
@@ -15,7 +16,7 @@ func (d *Device) State() StateSnapshot {
 	defer d.mu.RUnlock()
 	s := StateSnapshot{DeviceID: d.deviceID, Hostname: d.hostname, BootID: d.bootID}
 	for _, p := range d.interfaces {
-		s.Interfaces = append(s.Interfaces, InterfaceState{p.Name, p.Shutdown, p.Revision})
+		s.Interfaces = append(s.Interfaces, InterfaceState{InterfaceID: p.Name, Shutdown: p.Shutdown, Revision: p.Revision, SpeedKbps: p.SpeedKbps})
 	}
 	return s
 }

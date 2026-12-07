@@ -1,17 +1,17 @@
 # ClyNoS
 
-Clyde Network Simulator，以 Go 實作的網路設備模擬器。目前提供 SSH CLI、running／startup configuration、介面設定與分頁檢視，以及 VLC 的 gRPC 介面狀態同步。
+Clyde Network Simulator，以 Go 實作的網路設備模擬器。目前提供 SSH CLI、running／startup configuration、介面設定與分頁檢視，以及 VLC 的 gRPC 介面狀態同步與 virtual link 拓樸。
 
 ## VLC 介面狀態同步
 
-Compose 現在包含 `vlc`、`switch`、`host` 三個服務。VLC 使用 `config/devices.json` 中的 `device_id` 與 gRPC 位址建立設備清單，將介面管理狀態保存在記憶體中；此清單目前不包含拓樸或封包連線資訊。
+主 Compose 包含 VLC、兩台 access switch（`sw1`、`sw2`）、一台 aggregation switch（`agg1`）與四台 host。VLC 使用 `config/devices.json` 中的 `device_id` 與 gRPC 位址建立設備清單，將介面管理狀態保存在記憶體中；拓樸另外由使用者撰寫 `config/link.json`，透過 VLC 的 `-links` 讀入。
 
 同步管道會並行運作：
 
 - **Polling**：VLC 啟動時立即向每個設備呼叫 `DeviceStateService.GetInterfaces`，之後預設每 5 秒輪詢一次。各設備獨立輪詢，預設 RPC timeout 為 2 秒。
 - **Event**：設備介面設定實際改變時，透過 `VLCService.ReportInterfaceEvent` 主動回報。CLI 不等待 VLC 回覆；短時間內的更新可合併，發送最新 revision。失敗時預設每秒重試最新狀態，polling 也會持續校正。
 
-`device_id` 是部署設定，與可修改的 hostname 分開。Compose 固定使用 `sw1`、`host1`，因此更名或從 startup config 載入 hostname 都不會改變 ID。每次設備程式啟動都產生新的 UUID v4 `boot_id`；每個介面的 revision 從 1 開始，description 或 admin state 真正改變時加 1，重複相同指令不會增加。這些執行期識別資訊不寫入 startup config。
+`device_id` 是部署設定，與可修改的 hostname 分開。Compose 為各台設備指定固定 ID，因此更名或從 startup config 載入 hostname 都不會改變 ID。每次設備程式啟動都產生新的 UUID v4 `boot_id`；每個介面的 revision 從 1 開始，description 或 admin state 真正改變時加 1，重複相同指令不會增加。這些執行期識別資訊不寫入 startup config。
 
 VLC 合併規則如下：
 
@@ -20,7 +20,7 @@ VLC 合併規則如下：
 3. 相同 revision 卻帶有不同 admin state 時拒絕更新。設備重啟並經 polling 確認後，接受新 boot 的 revision 1，拒絕舊 boot 的延遲事件與已退役 boot 的 snapshot。
 4. 未登錄的設備、未知介面或無效訊息不會寫入記憶體。RPC 失敗時保留最後成功狀態並記錄錯誤，恢復連線後繼續同步。
 
-目前同步的是 **admin state**：`no shutdown` 對應 `ADMIN_STATE_UP`，`shutdown` 對應 `ADMIN_STATE_DOWN`。這與實際 link 狀態分開，所以尚無 VLC 虛擬連線的 port 仍可能在 `show int brief` 顯示 `down`。
+設備回報 **admin state** 與 `speed_kbps`：`no shutdown` 對應 `ADMIN_STATE_UP`，`shutdown` 對應 `ADMIN_STATE_DOWN`。這與實際 link 狀態分開，所以尚無 VLC 虛擬連線的 port 仍可能在 `show int brief` 顯示 `down`。
 
 ### 查詢與訊息格式
 
@@ -57,7 +57,7 @@ vlc> show version
 
 VLC 的管理指令讀取目前快取，支援 `help`／即時 `?`、唯一前綴縮寫、方向鍵、歷史指令、長輸出分頁及 `exit`／`quit` 登出。也可透過 `ssh -p 2224 admin@localhost 'show device sw1'` 取得完整、未分頁的 JSON。尚未同步到任何設備時，清單會顯示 `No synchronized devices.`。
 
-VLC 預設將 SSH host key 存在容器內，重啟同一個容器會沿用金鑰，重建容器則重新產生。啟用 `compose.persist.yaml` 後，改以獨立的 `vlc-data` volume 保存金鑰。VLC 快取仍由 polling／event 建立，與此 SSH 金鑰的儲存分開。
+VLC 預設將 SSH host key 存在容器內，重啟同一個容器會沿用金鑰，重建容器則重新產生。取消 `compose.yaml` 內 `vlc-data:/data` 與對應 volume 宣告的註解後，可保存金鑰供重建使用。VLC 快取仍由 polling／event 建立，與此 SSH 金鑰的儲存分開。
 
 Snapshot 的 JSON 表示例如：
 
@@ -67,8 +67,8 @@ Snapshot 的 JSON 表示例如：
   "hostname": "SW1",
   "boot_id": "550e8400-e29b-41d4-a716-446655440000",
   "interfaces": [
-    {"interface_id": "XGE01", "admin_state": "ADMIN_STATE_UP", "revision": "1"},
-    {"interface_id": "XGE02", "admin_state": "ADMIN_STATE_DOWN", "revision": "3"}
+    {"interface_id": "XGE01", "admin_state": "ADMIN_STATE_UP", "revision": "1", "speed_kbps": "10000000"},
+    {"interface_id": "XGE02", "admin_state": "ADMIN_STATE_DOWN", "revision": "3", "speed_kbps": "10000000"}
   ]
 }
 ```
@@ -82,12 +82,13 @@ Event 的 JSON 表示例如：
   "interface": {
     "interface_id": "XGE01",
     "admin_state": "ADMIN_STATE_DOWN",
-    "revision": "2"
+    "revision": "2",
+    "speed_kbps": "10000000"
   }
 }
 ```
 
-傳輸使用 gRPC／Protobuf，以上 JSON 是 `vlcctl` 的檢視格式。revision 在 Protobuf 中使用 `uint64`，依 [ProtoJSON 規則](https://protobuf.dev/programming-guides/json/) 輸出為十進位字串；VLC 以整數比較，避免字串排序與大數精度問題。RPC 定義與已產生的 Go 程式碼位於 `api/state/v1`，一般編譯不需要 protoc。修改 schema 後，安裝 protoc 並執行 `make generate` 可用固定版本的 Go plugins 重新產生程式碼。
+傳輸使用 gRPC／Protobuf，以上 JSON 是 `vlcctl` 的檢視格式。revision 在 Protobuf 中使用 `uint64`，依 [ProtoJSON 規則](https://protobuf.dev/programming-guides/json/) 輸出為十進位字串；VLC 以整數比較，避免字串排序與大數精度問題。RPC 定義與已產生的 Go 程式碼位於 `api/state/v1` 與 `api/link/v1`，一般編譯不需要 protoc。修改 schema 後，安裝 protoc 並執行 `make generate` 可用固定版本的 Go plugins 重新產生程式碼。
 
 `vlcctl event` 可從 stdin 接收上述 event JSON，呼叫相同的事件 RPC 進行診斷；回覆 `applied: false` 表示同 boot 的舊版或重複事件沒有改動快取。未知 boot 會回傳 `FailedPrecondition`。`get` 回傳的是 VLC 最後成功同步的快照；設備是否仍在線，可配合 `docker compose logs vlc` 查看輪詢錯誤。VLC 重啟後會重新輪詢建立快取。
 
@@ -104,6 +105,7 @@ Event 的 JSON 表示例如：
 | vlc `-ssh-listen` | `:2224` | SSH 管理介面 |
 | vlc `-user` | `admin` | SSH 帳號 |
 | vlc `-host-key` | `data/vlc_ssh_host_ed25519_key` | SSH host key 路徑（Compose 使用 `/data/ssh_host_ed25519_key`） |
+| vlc `-links` | 空白（不建立連線） | 使用者提供的 topology JSON；Compose 使用 `config/link.json` |
 | vlc `-devices` | `config/devices.json` | 設備清單 |
 | vlc `-poll-interval` | `5s` | 各設備的輪詢間隔 |
 | vlc `-rpc-timeout` | `2s` | 設備 snapshot RPC timeout |
@@ -206,19 +208,11 @@ services:
 go run ./cmd/clynos -hostname sw1 -hardware-profile '{"port_groups":[{"speed_gbps":100,"count":48},{"speed_gbps":10,"count":4}]}'
 ```
 
-profile 僅適用於 switch，不能與非零的 `-ports` 同時使用。未設定 profile 時，switch 沿用 `-ports`（預設 8 個 10 Gbps）；host 維持 `eth1`、`eth2`（預設 2 個 1 Gbps）。主 `compose.yaml` 已設定 48 個 100 Gbps 加上 4 個 1 Gbps，共 52 個介面。
+profile 僅適用於 switch，不能與非零的 `-ports` 同時使用。未設定 profile 時，switch 沿用 `-ports`（預設 8 個 10 Gbps）；host 維持 `eth1`、`eth2`（預設 2 個 1 Gbps）。主 `compose.yaml` 的兩台 access switch 各有 4 個 100 Gbps 加上 4 個 1 Gbps，共 8 個介面；agg switch 則有 4 個 100 Gbps 介面。
 
-專案另提供 [compose.hardware.yaml](compose.hardware.yaml)，可在獨立 project 建立 48 個 100 Gbps 加上 4 個 1 Gbps 的範例：
+需要不同硬體規格時，直接修改 `compose.yaml` 的 `CLYNOS_HARDWARE_PROFILE`，例如上方的 48 個 100 Gbps 加上 4 個 1 Gbps；不需額外的部署 Compose 檔案。
 
-```sh
-docker compose -f compose.yaml -f compose.hardware.yaml -p clynos-hardware up --build -d
-ssh -p 3222 admin@localhost   # switch：HGE01–HGE48、GE01–GE04
-ssh -p 3223 admin@localhost   # host
-ssh -p 3224 admin@localhost   # VLC，gRPC 使用 localhost:51052
-docker compose -f compose.yaml -f compose.hardware.yaml -p clynos-hardware down
-```
-
-此範例需要 Docker Compose 2.24.4 以上。首次啟動且容器的 `/data` 中沒有 `startup-config.cfg` 時，設備會建立 hostname 與全部介面的 `no shutdown` 設定，登入後立即可用 `dir`、`show start` 或 `cat startup-config.cfg` 查看。介面速率由 profile 決定，無須寫在 startup config 中；CLI 顯示與 VLC 同步均使用同一組介面。
+首次啟動且容器的 `/data` 中沒有 `startup-config.cfg` 時，設備會建立 hostname 與全部介面的 `no shutdown` 設定，登入後立即可用 `dir`、`show start` 或 `cat startup-config.cfg` 查看。介面速率由 profile 決定，無須寫在 startup config 中；CLI 顯示與 VLC 同步均使用同一組介面。
 
 已有的 startup config 會保留並載入。若修改 profile 後，舊設定含有已不存在的介面，啟動會失敗並指出該設定行，不會覆蓋舊檔。預設不使用資料 volume，重建容器會依新規格重新建立設定；若啟用了持久化，請為不同硬體規格使用獨立 project／volume，或先調整已儲存設定再切換規格。
 
@@ -279,7 +273,7 @@ interface XGE04
 
 介面模式可直接輸入 `int XGE07` 切換到另一個既有介面，新的 description／shutdown 操作會套用至新選取的介面。若輸入無效名稱，會顯示錯誤並維持原本的選取。介面模式的 `exit` 返回全域設定模式，再一次 `exit` 返回一般模式。`end` 或 Ctrl-Z 可直接返回一般模式；`quit` 在任何模式都能登出。
 
-所有介面預設為 `no shutdown`。`shutdown` 在 `show int brief` 中顯示 `administratively down`；`no shutdown` 恢復為 `down`。VLC 尚未接入，因此管理啟用不代表實際 link 已連通。
+所有介面預設為 `no shutdown`。`shutdown` 在 `show int brief` 中顯示 `administratively down`；啟用的介面只有在 VLC 確認虛擬連線兩端都可用且速率相同時才顯示 `up`，未接線或條件不符時顯示 `down`。
 
 ## 儲存與檢視 startup configuration
 
@@ -303,7 +297,7 @@ interface XGE01
 
 `dir` 顯示設定儲存區中此檔案的大小。首次啟動即會建立預設 startup config；若執行中從外部移除檔案，才會顯示 `No files.`。`cat startup-config.cfg` 或 `show startup-config`（`show start`）讀取已存檔內容；後續的 running-config 變更不會改動此檔案，直到再次執行 `copy run start`。長輸出沿用內建分頁器。
 
-本機預設儲存路徑是 `data/startup-config.cfg`，可使用 `-startup-config` 指定路徑。容器內使用 `/data/startup-config.cfg`，預設與 SSH host key 一同存在容器的檔案系統中。重啟同一個容器仍可載入，移除或重建容器後則重新建立預設設定。若需要重建後保留資料，可啟用下方的 `compose.persist.yaml`，將各設備的 `/data` 掛載至獨立的 named volume。儲存檔權限為 `0600`。
+本機預設儲存路徑是 `data/startup-config.cfg`，可使用 `-startup-config` 指定路徑。容器內使用 `/data/startup-config.cfg`，預設與 SSH host key 一同存在容器的檔案系統中。重啟同一個容器仍可載入，移除或重建容器後則重新建立預設設定。若需要重建後保留資料，可取消 `compose.yaml` 中 `/data` 掛載與對應 named volume 宣告的註解。儲存檔權限為 `0600`。
 
 設備啟動時，已儲存的 hostname 與介面設定會覆蓋啟動預設值。設備類型、介面名稱、數量與速率仍由啟動參數／hardware profile 決定；若儲存檔包含不存在的介面、無效指令或無法讀取，程式會明確回報錯誤並停止啟動，避免只載入部分設定。啟用持久化時，刪除對應 named volume 也會刪除其中的 startup config，下次啟動會重新建立預設設定。
 
@@ -346,8 +340,13 @@ ssh -p 2222 admin@localhost 'show run' > running.conf
 
 ```sh
 docker compose up --build -d
-ssh -p 2222 admin@localhost   # sw1，52 ports（HGE01–HGE48、GE01–GE04）
+ssh -p 2222 admin@localhost   # sw1，8 ports（HGE01–HGE04、GE01–GE04）
 ssh -p 2223 admin@localhost   # host1，2 ports
+ssh -p 2225 admin@localhost   # sw2
+ssh -p 2226 admin@localhost   # agg1
+ssh -p 2227 admin@localhost   # host2
+ssh -p 2228 admin@localhost   # host3
+ssh -p 2229 admin@localhost   # host4
 ```
 
 Compose 將 SSH 綁定本機 loopback。容器使用非 root 帳號，預設不掛載資料 volume；startup config 與 SSH host key 只存在容器內。`docker compose restart` 會保留檔案，`docker compose down` 或重建容器則會移除檔案。VLC 的設備清單仍以唯讀方式掛載 `config/devices.json`。
@@ -356,14 +355,26 @@ Compose 將 SSH 綁定本機 loopback。容器使用非 root 帳號，預設不�
 docker compose down
 ```
 
-需要持久化時，可額外載入 `compose.persist.yaml`，讓 switch、host 與 VLC 各自使用獨立的 `/data` volume；啟動及停止時請使用相同的 Compose 檔案組合：
+一般部署統一維護 `compose.yaml`；設備數量、硬體規格與拓樸掛載都直接修改此檔，不另開部署用 override。
 
-```sh
-docker compose -f compose.yaml -f compose.persist.yaml up --build -d
-docker compose -f compose.yaml -f compose.persist.yaml down
+需要持久化時，取消 `compose.yaml` 內對應服務 `/data` 掛載與檔案底部同名 volume 宣告的註解。例如只保留 sw1 的設定：
+
+```yaml
+services:
+  switch:
+    volumes: ["switch-data:/data"]
+volumes:
+  switch-data:
 ```
 
-此選項會沿用同一 project 原有的 `switch-data`、`host-data`、`vlc-data` volumes；預設模式不會讀取或刪除這些 volumes。切換模式會重建容器，不會自動搬移容器內的檔案。
+啟用後仍使用相同指令：
+
+```sh
+docker compose up --build -d
+docker compose down
+```
+
+此選項會沿用同一 project 原有的各服務資料 volumes；預設模式不會讀取或刪除這些 volumes。切換模式會重建容器，不會自動搬移容器內的檔案。
 
 ## 驗證
 
@@ -379,25 +390,74 @@ go vet ./...
 需要 Docker daemon、Docker Compose 2.24.4 以上、Python 3 與 OpenSSH client，並確保本機 12222、12223、12224、15052 未被占用。以下使用獨立的測試 Compose project、測試連接埠與預設帳號密碼，可與一般實驗環境同時執行：
 
 ```sh
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f tests/compose.smoke.yaml -p clynos-validation up --build -d
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.yaml -p clynos-validation up --build -d
 python3 tests/docker_smoke.py
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f tests/compose.smoke.yaml -p clynos-validation down -v
+CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f tests/compose.smoke.yaml -p clynos-validation down -v
 ```
 
-回歸測試明確啟用持久化，override 固定使用 8 個 10 Gbps switch 介面，與主 Compose 的 52 埠規格分開。測試會驗證兩台設備的 SSH exec、PTY shell、介面數量、自訂版本標示、help 提示字元位置、問號說明與指令縮寫、設定模式與 hostname 更名限制、底線與 128／129 字元邊界、游標編輯與歷史指令、跨連線名稱共用、錯誤密碼拒絕、未知指令退出碼、非 root UID 與私鑰權限，並透過實際重啟與強制重建測試容器，確認 startup config 與 host key 持久化、已儲存設定還原及未儲存設定捨棄。執行期間會短暫中斷此測試 project 的 SSH 連線。最後的清理指令只移除此測試 project 的容器、網路與 volumes。
+回歸測試明確啟用持久化，override 固定使用 8 個 10 Gbps switch 介面，與主 Compose 的混合速率規格分開。測試會驗證兩台設備的 SSH exec、PTY shell、介面數量、自訂版本標示、help 提示字元位置、問號說明與指令縮寫、設定模式與 hostname 更名限制、底線與 128／129 字元邊界、游標編輯與歷史指令、跨連線名稱共用、錯誤密碼拒絕、未知指令退出碼、非 root UID 與私鑰權限，並透過實際重啟與強制重建測試容器，確認 startup config 與 host key 持久化、已儲存設定還原及未儲存設定捨棄。執行期間會短暫中斷此測試 project 的 SSH 連線。最後的清理指令只移除此測試 project 的容器、網路與 volumes。
 
 VLC 測試另外涵蓋雙管道同步、僅使用 polling 的 host、事件去重與舊 revision、設備重啟後 boot／revision 重設、舊 boot 拒絕、設備離線恢復，以及 VLC 停機時設備 CLI 仍可操作並在重啟後恢復同步，以及 VLC SSH 的驗證、唯讀查詢、互動說明、分頁與 host key 持久化。Go 整合測試將下一次 poll 設為一小時後，再透過真實 SSH 下 shutdown，獨立證明 event 路徑可更新 VLC。
 
-Hardware profile 的 Docker 整合測試明確啟用持久化，使用上述 52 埠範例與獨立 project，驗證預設 startup config、各速率顯示、跨速率介面設定、VLC 同步及重啟／重建後的設定還原。需要本機 3222、3223、3224、51052 未被占用，且測試 project 沒有既有資料：
+Hardware profile 的 Docker 整合測試會自行啟動並清理持久化的 52 埠測試環境，使用 `tests/compose.smoke.yaml` 的 profile／port 參數，驗證預設 startup config、各速率顯示、跨速率介面設定、VLC 同步及重啟／重建後的設定還原。需要本機 3222、3223、3224、51052 未被占用，且測試 project 沒有既有資料：
 
 ```sh
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f compose.hardware.yaml -p clynos-hardware-validation up --build -d
 python3 tests/hardware_smoke.py
-CLYNOS_PASSWORD=1qaz@WSX docker compose -f compose.yaml -f compose.persist.yaml -f compose.hardware.yaml -p clynos-hardware-validation down -v
 ```
 
 Go 測試另涵蓋全部六種速率前綴、同速率分組編號、256 埠邊界、無效 profile、首次開機並行建立、既有設定保護，以及 52 埠設備透過真實 SSH／gRPC event 更新 VLC。
 
 ## 後續階段
 
-目前介面狀態仍為模擬資料，未停用的介面顯示 `down`，停用的介面顯示 `administratively down`；速率為 hardware profile 或設備預設的標稱值。VLC 目前負責介面管理狀態同步；拓樸、TX/RX queues、封包 polling／stream 與 Docker 網路介面連接留待後續階段。後續可在設備模型之外加入 VLC transport，讓介面狀態與實際虛擬連線同步。
+Virtual link 提供實體鄰接關係與模擬 carrier 狀態。目前尚未轉送 Ethernet frame；MAC 學習、ARP、STP、TX/RX queues 與封包 polling／stream 留待後續階段。拓樸的每條 cable 只連兩個 endpoint，未來的 broadcast flooding 應由設備的 L2 層選擇輸出介面，再逐條 cable 傳送。
+
+
+## Virtual link（第五個 PR）
+
+使用者以 JSON 描述點對點的虛擬線路，VLC 啟動時讀入；修改檔案後需重啟 VLC。主 Compose 預設使用四台 host、兩台 access switch、一台 aggregation switch 的樹狀拓樸。下表列出 `config/link.json` 的完整連線：
+
+| Endpoint A | Endpoint B | 速率 |
+| --- | --- | --- |
+| agg1/HGE01 | sw1/HGE01 | 100 Gbps |
+| agg1/HGE02 | sw2/HGE01 | 100 Gbps |
+| sw1/GE01 | host1/eth1 | 1 Gbps |
+| sw1/GE02 | host2/eth1 | 1 Gbps |
+| sw2/GE01 | host3/eth1 | 1 Gbps |
+| sw2/GE02 | host4/eth1 | 1 Gbps |
+
+每條線各占用一個介面，六條連線構成無迴圈的樹。JSON 的單條 cable 格式例如：
+
+```json
+{
+  "links": [
+    {"a": {"device_id": "sw1", "interface_id": "GE01"},
+     "b": {"device_id": "host1", "interface_id": "eth1"}}
+  ]
+}
+```
+
+Device ID 需與 registry 完全相同；interface ID 不分大小寫。`{"links":[]}` 可表示沒有連線。檔案上限為 1 MiB，未知欄位、未知 device、重複使用同一介面、自接線及環狀拓樸會在啟動時被拒絕。Loop Prevention 採保守的 forest 規則，包含同一對設備之間的第二條線，也會視為 cycle 拒絕；目前沒有 STP 或 LAG。
+
+實際介面名稱由設備 snapshot 確認。名稱不存在、設備未同步或離線、任一端 shutdown、速率為 0（舊版設備未提供）或速率不符時，link 保持 down，`show links` 會列出原因。Snapshot 與 event 的 `speed_kbps` 使用 uint64；例如 1 Gbps 為 `1000000`，100 Gbps 為 `100000000`，ProtoJSON 會以字串表示。同一 boot 內不允許更改速率。
+
+```sh
+ssh -p 2224 admin@localhost 'show links'
+docker compose exec -T vlc vlcctl links
+```
+
+VLC 以獨立的 `DeviceLinkService.ApplyLinkStates` 回報整份 carrier 狀態，驗證設備 ID、boot ID 與各介面 revision，避免舊 RPC 把 shutdown 的介面打開。此狀態不寫入 startup config，也不增加 admin revision。VLC 停止時，設備會在 lease 到期後顯示 down；lease 為三倍 polling interval 加三倍 RPC timeout，最少 1 秒、最多 5 分鐘。設備 polling 失敗即視為 unavailable，成功 polling 後恢復；CLI 及設定操作不等待回報 RPC。
+
+一般部署直接使用 `docker compose up --build -d` 啟動上述七設備拓樸。`tests/compose.links.yaml` 僅供自動測試使用，由測試腳本選擇三設備 fixture；一般部署不需載入它。
+
+`python3 tests/link_smoke.py` 會自行建立、測試並清理獨立的 `clynos-link-validation` project，需要本機 3222、3223、3224、3225、51052 未被占用。涵蓋兩條 cable、速率 payload、SSH／RPC 查詢、shutdown 隔離、設備與 VLC 重啟、lease 到期、speed mismatch 與 cycle 拒絕。
+
+### Review 分層
+
+| 層 | 檔案／目錄 | 責任 |
+| --- | --- | --- |
+| 拓樸領域 | `internal/virtuallink` | JSON、實體鄰居、cycle 驗證、link 判定；不依賴 gRPC 或 L2 |
+| VLC 協調 | `internal/vlc/links.go` | 整合 snapshot／availability、計算及非同步回報 carrier |
+| 設備 runtime | `internal/device/virtual_link.go` | lease、boot／revision 驗證、介面 operational status |
+| RPC adapter | `internal/telemetry/link.go`、`api/link/v1` | virtual link 的傳輸邊界與 generated code |
+
+第五個 PR 僅處理 wiring 與 carrier；L2 位址準備會在下一個 PR 的獨立 package 加入。

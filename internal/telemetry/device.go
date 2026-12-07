@@ -25,7 +25,7 @@ func Snapshot(d *device.Device) *pb.DeviceSnapshot {
 		if p.Shutdown {
 			state = pb.AdminState_ADMIN_STATE_DOWN
 		}
-		out.Interfaces = append(out.Interfaces, &pb.InterfaceState{InterfaceId: p.InterfaceID, AdminState: state, Revision: p.Revision})
+		out.Interfaces = append(out.Interfaces, &pb.InterfaceState{InterfaceId: p.InterfaceID, AdminState: state, Revision: p.Revision, SpeedKbps: p.SpeedKbps})
 	}
 	return out
 }

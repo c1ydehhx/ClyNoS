@@ -1,15 +1,33 @@
-# Combine with compose.persist.yaml to test persistence across container recreation.
-# Keep smoke tests separate from the normal lab on ports 2222/2223.
+# Test-only fixture. Normal lab deployment is maintained in compose.yaml.
+# Regression defaults: 8 XGE ports; hardware_smoke.py selects its profile/ports via env.
 services:
   vlc:
-    ports: !override ["127.0.0.1:15052:50052", "127.0.0.1:12224:2224"]
+    command: ["-devices", "/etc/clynos/devices.json", "-poll-interval", "5s", "-host-key", "/data/ssh_host_ed25519_key"]
+    volumes:
+      - ./config/devices.basic.json:/etc/clynos/devices.json:ro
+      - vlc-data:/data
+    ports: !override ["127.0.0.1:${CLYNOS_TEST_VLC_GRPC_PORT:-15052}:50052", "127.0.0.1:${CLYNOS_TEST_VLC_SSH_PORT:-12224}:2224"]
   switch:
-    # Keep the existing eight-port regression fixture independent of lab hardware.
     environment:
-      CLYNOS_HARDWARE_PROFILE: >-
-        {"port_groups":[{"speed_gbps":10,"count":8}]}
-    ports: !override ["127.0.0.1:12222:2222"]
+      CLYNOS_HARDWARE_PROFILE: "${CLYNOS_TEST_HARDWARE_PROFILE:-}"
+    volumes: ["switch-data:/data"]
+    ports: !override ["127.0.0.1:${CLYNOS_TEST_SWITCH_SSH_PORT:-12222}:2222"]
   host:
     # Exercise polling independently of event delivery for this fixture.
     command: ["-device-id", "host1", "-hostname", "host1", "-type", "host"]
-    ports: !override ["127.0.0.1:12223:2222"]
+    volumes: ["host-data:/data"]
+    ports: !override ["127.0.0.1:${CLYNOS_TEST_HOST_SSH_PORT:-12223}:2222"]
+  switch2:
+    profiles: ["extended-lab"]
+  agg:
+    profiles: ["extended-lab"]
+  host2:
+    profiles: ["extended-lab"]
+  host3:
+    profiles: ["extended-lab"]
+  host4:
+    profiles: ["extended-lab"]
+volumes:
+  vlc-data:
+  switch-data:
+  host-data:

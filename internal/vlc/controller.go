@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	linkpb "clynos/api/link/v1"
 	pb "clynos/api/state/v1"
+	"clynos/internal/virtuallink"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -70,6 +72,9 @@ func validateTargets(targets []Target) error {
 
 type Controller struct {
 	pb.UnimplementedVLCServiceServer
+	linkpb.UnimplementedVirtualLinkServiceServer
+	topology          *virtuallink.Topology
+	linkChanges       chan struct{}
 	Store             *Store
 	targets           []Target
 	conns             []*grpc.ClientConn
@@ -77,14 +82,32 @@ type Controller struct {
 	interval, timeout time.Duration
 }
 
-func New(targets []Target, interval, timeout time.Duration) (*Controller, error) {
+func New(targets []Target, interval, timeout time.Duration, topologies ...*virtuallink.Topology) (*Controller, error) {
 	if err := validateTargets(targets); err != nil {
 		return nil, err
 	}
 	if interval <= 0 || timeout <= 0 {
 		return nil, fmt.Errorf("poll interval and RPC timeout must be positive")
 	}
-	c := &Controller{Store: newStore(targets), targets: append([]Target(nil), targets...), interval: interval, timeout: timeout}
+	if len(topologies) > 1 {
+		return nil, fmt.Errorf("only one topology may be specified")
+	}
+	var ids []string
+	for _, t := range targets {
+		ids = append(ids, t.DeviceID)
+	}
+	var links []virtuallink.Link
+	if len(topologies) == 1 {
+		if topologies[0] == nil {
+			return nil, fmt.Errorf("nil topology")
+		}
+		links = topologies[0].Links()
+	}
+	topology, err := virtuallink.New(links, ids)
+	if err != nil {
+		return nil, err
+	}
+	c := &Controller{topology: topology, linkChanges: make(chan struct{}, 1), Store: newStore(targets), targets: append([]Target(nil), targets...), interval: interval, timeout: timeout}
 	for _, t := range targets {
 		conn, err := grpc.NewClient(t.Address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
@@ -103,6 +126,9 @@ func (c *Controller) Close() {
 }
 func (c *Controller) Run(ctx context.Context) {
 	var wg sync.WaitGroup
+	if len(c.topology.Links()) > 0 {
+		wg.Go(func() { c.runLinks(ctx) })
+	}
 	for i, t := range c.targets {
 		wg.Go(func() {
 			ticker := time.NewTicker(c.interval)
@@ -114,6 +140,10 @@ func (c *Controller) Run(ctx context.Context) {
 				if err == nil {
 					err = c.Store.ApplySnapshot(t.DeviceID, snapshot)
 				}
+				if err != nil {
+					c.Store.MarkUnavailable(t.DeviceID)
+				}
+				c.requestLinks()
 				if err != nil && ctx.Err() == nil {
 					log.Printf("VLC poll %s failed: %v", t.DeviceID, err)
 				}
@@ -131,6 +161,9 @@ func (c *Controller) ReportInterfaceEvent(_ context.Context, event *pb.Interface
 	applied, err := c.Store.ApplyEvent(event)
 	if err != nil {
 		return nil, err
+	}
+	if applied {
+		c.requestLinks()
 	}
 	return &pb.EventAck{Applied: applied}, nil
 }

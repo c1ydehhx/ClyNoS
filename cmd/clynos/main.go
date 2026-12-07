@@ -1,6 +1,7 @@
 package main
 
 import (
+	linkpb "clynos/api/link/v1"
 	pb "clynos/api/state/v1"
 	"clynos/internal/device"
 	"clynos/internal/sshserver"
@@ -79,6 +80,7 @@ func run() error {
 	defer stateListener.Close()
 	server := grpc.NewServer()
 	pb.RegisterDeviceStateServiceServer(server, &telemetry.DeviceServer{Device: d})
+	linkpb.RegisterDeviceLinkServiceServer(server, &telemetry.LinkServer{Device: d})
 	reflection.Register(server)
 	results := make(chan error, 3)
 	workers := 2

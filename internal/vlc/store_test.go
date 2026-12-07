@@ -81,7 +81,7 @@ func TestInvalidMessagesDoNotMutateCache(t *testing.T) {
 	base := fixture()
 	s.ApplySnapshot("sw1", base)
 	for _, change := range []func(*pb.DeviceSnapshot){
-		func(v *pb.DeviceSnapshot) { v.DeviceId = "other" }, func(v *pb.DeviceSnapshot) { v.BootId = "bad" }, func(v *pb.DeviceSnapshot) { v.Interfaces = nil }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].Revision = 0 }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].AdminState = 99 }, func(v *pb.DeviceSnapshot) { v.Interfaces[1].InterfaceId = "XGE01" }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].AdminState = pb.AdminState_ADMIN_STATE_DOWN },
+		func(v *pb.DeviceSnapshot) { v.DeviceId = "other" }, func(v *pb.DeviceSnapshot) { v.BootId = "bad" }, func(v *pb.DeviceSnapshot) { v.Interfaces = nil }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].Revision = 0 }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].AdminState = 99 }, func(v *pb.DeviceSnapshot) { v.Interfaces[1].InterfaceId = "XGE01" }, func(v *pb.DeviceSnapshot) { v.Interfaces[1].InterfaceId = "xge01" }, func(v *pb.DeviceSnapshot) { v.Interfaces[0].AdminState = pb.AdminState_ADMIN_STATE_DOWN },
 	} {
 		bad := proto.Clone(base).(*pb.DeviceSnapshot)
 		change(bad)

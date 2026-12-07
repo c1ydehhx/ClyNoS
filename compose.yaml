@@ -1,13 +1,19 @@
+# Keep normal lab deployment in this file; test-only overrides live under tests/.
+# Optional persistence: uncomment the /data mounts and matching volumes below.
 services:
   vlc:
     build: .
     entrypoint: ["vlc"]
-    command: ["-devices", "/etc/clynos/devices.json", "-poll-interval", "5s", "-host-key", "/data/ssh_host_ed25519_key"]
+    command: ["-devices", "/etc/clynos/devices.json", "-links", "/etc/clynos/link.json", "-poll-interval", "5s", "-host-key", "/data/ssh_host_ed25519_key"]
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
     ports: ["127.0.0.1:50052:50052", "127.0.0.1:2224:2224"]
-    volumes: ["./config/devices.json:/etc/clynos/devices.json:ro"]
+    volumes:
+      - ./config/devices.json:/etc/clynos/devices.json:ro
+      - ./config/link.json:/etc/clynos/link.json:ro
+      # - vlc-data:/data
   switch:
+    # volumes: ["switch-data:/data"]
     build: .
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
@@ -17,9 +23,64 @@ services:
     depends_on: ["vlc"]
     ports: ["127.0.0.1:2222:2222"]
   host:
+    # volumes: ["host-data:/data"]
     build: .
     environment:
       CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
     command: ["-device-id", "host1", "-hostname", "host1", "-type", "host", "-vlc-address", "vlc:50052"]
     depends_on: ["vlc"]
     ports: ["127.0.0.1:2223:2222"]
+  switch2:
+    # volumes: ["switch2-data:/data"]
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":100,"count":4},{"speed_gbps":1,"count":4}]}
+    command: ["-device-id", "sw2", "-hostname", "sw2", "-type", "switch", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
+    ports: ["127.0.0.1:2225:2222"]
+  agg:
+    # volumes: ["agg-data:/data"]
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":100,"count":4}]}
+    command: ["-device-id", "agg1", "-hostname", "agg1", "-type", "switch", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
+    ports: ["127.0.0.1:2226:2222"]
+  host2:
+    # volumes: ["host2-data:/data"]
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    command: ["-device-id", "host2", "-hostname", "host2", "-type", "host", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
+    ports: ["127.0.0.1:2227:2222"]
+  host3:
+    # volumes: ["host3-data:/data"]
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    command: ["-device-id", "host3", "-hostname", "host3", "-type", "host", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
+    ports: ["127.0.0.1:2228:2222"]
+  host4:
+    # volumes: ["host4-data:/data"]
+    build: .
+    environment:
+      CLYNOS_PASSWORD: ${CLYNOS_PASSWORD:-1qaz@WSX}
+    command: ["-device-id", "host4", "-hostname", "host4", "-type", "host", "-vlc-address", "vlc:50052"]
+    depends_on: ["vlc"]
+    ports: ["127.0.0.1:2229:2222"]
+
+# volumes:
+#   vlc-data:
+#   switch-data:
+#   host-data:
+#   switch2-data:
+#   agg-data:
+#   host2-data:
+#   host3-data:
+#   host4-data:

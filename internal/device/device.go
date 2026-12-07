@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -19,6 +20,7 @@ type Interface struct {
 	Name, Status, Speed, Description string
 	Shutdown                         bool
 	Revision                         uint64
+	SpeedKbps                        uint64
 }
 type Device struct {
 	mu               sync.RWMutex
@@ -28,13 +30,20 @@ type Device struct {
 	startup          *startupStore
 	deviceID, bootID string
 	changes          chan struct{}
+	linkUp           map[string]bool
+	linkDeadline     time.Time
 }
 
 // Interfaces returns a copy so callers cannot change shared configuration.
 func (d *Device) Interfaces() []Interface {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return append([]Interface(nil), d.interfaces...)
+	out := make([]Interface, 0, len(d.interfaces))
+	now := time.Now()
+	for _, p := range d.interfaces {
+		out = append(out, d.interfaceView(p, now))
+	}
+	return out
 }
 
 func (d *Device) Interface(name string) (Interface, error) {
@@ -42,7 +51,7 @@ func (d *Device) Interface(name string) (Interface, error) {
 	defer d.mu.RUnlock()
 	for _, p := range d.interfaces {
 		if strings.EqualFold(p.Name, name) {
-			return p, nil
+			return d.interfaceView(p, time.Now()), nil
 		}
 	}
 	return Interface{}, fmt.Errorf("unknown interface %q", name)
@@ -59,6 +68,9 @@ func (d *Device) updateInterface(name string, update func(*Interface) bool) erro
 			}
 			if next.Revision == ^uint64(0) {
 				return fmt.Errorf("interface revision exhausted")
+			}
+			if next.Shutdown != d.interfaces[i].Shutdown {
+				delete(d.linkUp, next.Name)
 			}
 			next.Revision++
 			d.interfaces[i] = next
@@ -221,7 +233,7 @@ func NewWithIdentity(id, hostname, kind string, ports int, profiles ...HardwareP
 			interfaces, _ = (HardwareProfile{PortGroups: []PortGroup{{SpeedGbps: 10, Count: ports}}}).interfaces()
 		} else {
 			for i := 1; i <= ports; i++ {
-				interfaces = append(interfaces, Interface{Name: fmt.Sprintf("eth%d", i), Status: "down", Speed: "1 Gbps", Revision: 1})
+				interfaces = append(interfaces, Interface{Name: fmt.Sprintf("eth%d", i), Status: "down", Speed: "1 Gbps", SpeedKbps: 1_000_000, Revision: 1})
 			}
 		}
 	}

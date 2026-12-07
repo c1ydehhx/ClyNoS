@@ -10,10 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	linkpb "clynos/api/link/v1"
 	pb "clynos/api/state/v1"
 	"clynos/internal/cli"
 	"clynos/internal/sshserver"
 	"clynos/internal/telemetry"
+	"clynos/internal/virtuallink"
 	"clynos/internal/vlc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
@@ -32,12 +34,25 @@ func run() error {
 	sshListen := flag.String("ssh-listen", ":2224", "VLC SSH listen address")
 	user := flag.String("user", "admin", "SSH username")
 	key := flag.String("host-key", "data/vlc_ssh_host_ed25519_key", "persistent VLC SSH host key")
+	links := flag.String("links", "", "virtual link topology JSON file (empty disables links)")
 	flag.Parse()
 	targets, err := vlc.LoadTargets(*registry)
 	if err != nil {
 		return err
 	}
-	controller, err := vlc.New(targets, *interval, *timeout)
+	var topology []*virtuallink.Topology
+	if *links != "" {
+		var ids []string
+		for _, t := range targets {
+			ids = append(ids, t.DeviceID)
+		}
+		loaded, err := virtuallink.Load(*links, ids)
+		if err != nil {
+			return err
+		}
+		topology = append(topology, loaded)
+	}
+	controller, err := vlc.New(targets, *interval, *timeout, topology...)
 	if err != nil {
 		return err
 	}
@@ -64,6 +79,7 @@ func run() error {
 	defer cancel()
 	server := grpc.NewServer()
 	pb.RegisterVLCServiceServer(server, controller)
+	linkpb.RegisterVirtualLinkServiceServer(server, controller)
 	reflection.Register(server)
 	done := make(chan struct{})
 	go func() { defer close(done); controller.Run(ctx) }()
@@ -71,7 +87,7 @@ func run() error {
 	results := make(chan error, 2)
 	go func() { results <- telemetry.Serve(ctx, l, server) }()
 	go func() {
-		results <- sshserver.ServeSessions(ctx, sshListener, sshConfig, func() cli.CommandSession { return cli.NewVLCSession(controller.Store) })
+		results <- sshserver.ServeSessions(ctx, sshListener, sshConfig, func() cli.CommandSession { return cli.NewVLCSession(controller) })
 	}()
 	log.Printf("VLC SSH listening on %s", sshListener.Addr())
 	err = <-results

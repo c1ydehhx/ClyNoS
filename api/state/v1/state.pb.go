@@ -111,6 +111,7 @@ type InterfaceState struct {
 	InterfaceId   string                 `protobuf:"bytes,1,opt,name=interface_id,json=interfaceId,proto3" json:"interface_id,omitempty"`
 	AdminState    AdminState             `protobuf:"varint,2,opt,name=admin_state,json=adminState,proto3,enum=clynos.state.v1.AdminState" json:"admin_state,omitempty"`
 	Revision      uint64                 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	SpeedKbps     uint64                 `protobuf:"varint,4,opt,name=speed_kbps,json=speedKbps,proto3" json:"speed_kbps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -162,6 +163,13 @@ func (x *InterfaceState) GetAdminState() AdminState {
 func (x *InterfaceState) GetRevision() uint64 {
 	if x != nil {
 		return x.Revision
+	}
+	return 0
+}
+
+func (x *InterfaceState) GetSpeedKbps() uint64 {
+	if x != nil {
+		return x.SpeedKbps
 	}
 	return 0
 }
@@ -431,12 +439,14 @@ var File_api_state_v1_state_proto protoreflect.FileDescriptor
 const file_api_state_v1_state_proto_rawDesc = "" +
 	"\n" +
 	"\x18api/state/v1/state.proto\x12\x0fclynos.state.v1\"\a\n" +
-	"\x05Empty\"\x8d\x01\n" +
+	"\x05Empty\"\xac\x01\n" +
 	"\x0eInterfaceState\x12!\n" +
 	"\finterface_id\x18\x01 \x01(\tR\vinterfaceId\x12<\n" +
 	"\vadmin_state\x18\x02 \x01(\x0e2\x1b.clynos.state.v1.AdminStateR\n" +
 	"adminState\x12\x1a\n" +
-	"\brevision\x18\x03 \x01(\x04R\brevision\"\xa3\x01\n" +
+	"\brevision\x18\x03 \x01(\x04R\brevision\x12\x1d\n" +
+	"\n" +
+	"speed_kbps\x18\x04 \x01(\x04R\tspeedKbps\"\xa3\x01\n" +
 	"\x0eDeviceSnapshot\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x17\n" +

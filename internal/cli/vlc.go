@@ -9,6 +9,7 @@ import (
 
 	pb "clynos/api/state/v1"
 	"clynos/internal/device"
+	"clynos/internal/virtuallink"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -27,6 +28,7 @@ func (s *VLCSession) Help(w io.Writer, input string) bool { return writeHelp(w, 
 
 var vlcCommands = []*command{
 	{name: "show", children: []*command{
+		{name: "links", description: "Show virtual links and carrier state", action: "links"},
 		{name: "devices", description: "List synchronized devices", action: "devices"},
 		{name: "device", argument: "<device_id>", argumentHelp: "Stable device ID (see show devices)", description: "Show a device's cached state as JSON", action: "device"},
 		{name: "interfaces", aliases: []string{"interface"}, children: []*command{
@@ -79,6 +81,22 @@ func (s *VLCSession) Execute(w io.Writer, input string) (bool, bool) {
 			return false, false
 		}
 		fmt.Fprint(w, strings.ReplaceAll(string(data), "\n", "\r\n")+"\r\n")
+	case "links":
+		view, ok := s.state.(interface{ Links() []virtuallink.State })
+		if !ok || len(view.Links()) == 0 {
+			fmt.Fprint(w, "No virtual links configured.\r\n")
+			return false, true
+		}
+		t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		fmt.Fprint(t, "Endpoint A\tEndpoint B\tStatus\tSpeed (kbps)\tReason\r\n")
+		for _, link := range view.Links() {
+			state := "down"
+			if link.Up {
+				state = "up"
+			}
+			fmt.Fprintf(t, "%s/%s\t%s/%s\t%s\t%d\t%s\r\n", link.A.DeviceID, link.A.InterfaceID, link.B.DeviceID, link.B.InterfaceID, state, link.SpeedKbps, link.Reason)
+		}
+		t.Flush()
 	case "devices", "interfaces":
 		devices := s.state.List().Devices
 		if len(devices) == 0 {
@@ -92,10 +110,10 @@ func (s *VLCSession) Execute(w io.Writer, input string) (bool, bool) {
 				fmt.Fprintf(t, "%s\t%s\t%s\t%d\r\n", d.DeviceId, d.Hostname, d.BootId, len(d.Interfaces))
 			}
 		} else {
-			fmt.Fprint(t, "Device ID\tInterface\tAdmin state\tRevision\r\n")
+			fmt.Fprint(t, "Device ID\tInterface\tAdmin state\tSpeed (kbps)\tRevision\r\n")
 			for _, d := range devices {
 				for _, p := range d.Interfaces {
-					fmt.Fprintf(t, "%s\t%s\t%s\t%d\r\n", d.DeviceId, p.InterfaceId, p.AdminState.String(), p.Revision)
+					fmt.Fprintf(t, "%s\t%s\t%s\t%d\t%d\r\n", d.DeviceId, p.InterfaceId, p.AdminState.String(), p.SpeedKbps, p.Revision)
 				}
 			}
 		}
