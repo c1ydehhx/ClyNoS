@@ -2,6 +2,8 @@
 
 Clyde Network Simulator，以 Go 實作的網路設備模擬器。目前提供 SSH CLI、running／startup configuration、介面設定與分頁檢視，以及 VLC 的 gRPC 介面狀態同步與 virtual link 拓樸。
 
+給第一次接觸架構的讀者：[Device 與 VLC 的 gRPC 同步圖解](doc/grpc-architecture.md)。
+
 ## VLC 介面狀態同步
 
 主 Compose 包含 VLC、兩台 access switch（`sw1`、`sw2`）、一台 aggregation switch（`agg1`）與四台 host。VLC 使用 `config/devices.json` 中的 `device_id` 與 gRPC 位址建立設備清單，將介面管理狀態保存在記憶體中；拓樸另外由使用者撰寫 `config/link.json`，透過 VLC 的 `-links` 讀入。
