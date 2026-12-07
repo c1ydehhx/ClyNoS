@@ -12,6 +12,7 @@ message InterfaceState {
   string interface_id = 1;
   AdminState admin_state = 2;
   uint64 revision = 3;
+  uint64 speed_kbps = 4;
 }
 message DeviceSnapshot {
   string device_id = 1;

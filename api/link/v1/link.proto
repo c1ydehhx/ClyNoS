@@ -1,0 +1,23 @@
+syntax = "proto3";
+package clynos.link.v1;
+option go_package = "clynos/api/link/v1;linkv1";
+
+message Empty {}
+message Endpoint { string device_id = 1; string interface_id = 2; }
+message LinkState {
+  Endpoint a = 1;
+  Endpoint b = 2;
+  bool up = 3;
+  string reason = 4;
+  uint64 speed_kbps = 5;
+}
+message LinkList { repeated LinkState links = 1; }
+message PortState { string interface_id = 1; uint64 revision = 2; bool up = 3; }
+message ApplyLinkStatesRequest {
+  string device_id = 1;
+  string boot_id = 2;
+  uint64 lease_ms = 3;
+  repeated PortState ports = 4;
+}
+service VirtualLinkService { rpc ListLinks(Empty) returns (LinkList); }
+service DeviceLinkService { rpc ApplyLinkStates(ApplyLinkStatesRequest) returns (Empty); }

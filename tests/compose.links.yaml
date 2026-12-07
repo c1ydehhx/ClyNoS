@@ -1,0 +1,25 @@
+# Test-only three-device fixture; normal topology remains in compose.yaml/link.json.
+services:
+  vlc:
+    command: ["-devices", "/etc/clynos/devices.json", "-links", "/etc/clynos/link.json", "-poll-interval", "200ms", "-rpc-timeout", "200ms", "-host-key", "/data/ssh_host_ed25519_key"]
+    volumes:
+      - ./config/devices.links.json:/etc/clynos/devices.json:ro
+      - ${CLYNOS_TEST_LINK_FILE:?test topology path required}:/etc/clynos/link.json:ro
+    ports: !override ["127.0.0.1:51052:50052", "127.0.0.1:3224:2224"]
+  switch:
+    environment:
+      CLYNOS_HARDWARE_PROFILE: >-
+        {"port_groups":[{"speed_gbps":100,"count":4},{"speed_gbps":1,"count":48}]}
+    ports: !override ["127.0.0.1:3222:2222"]
+  host:
+    ports: !override ["127.0.0.1:3223:2222"]
+  host2:
+    ports: !override ["127.0.0.1:3225:2222"]
+  switch2:
+    profiles: ["extended-lab"]
+  agg:
+    profiles: ["extended-lab"]
+  host3:
+    profiles: ["extended-lab"]
+  host4:
+    profiles: ["extended-lab"]

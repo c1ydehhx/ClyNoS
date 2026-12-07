@@ -1,0 +1,6 @@
+{
+  "links": [
+    {"a": {"device_id": "sw1", "interface_id": "GE01"}, "b": {"device_id": "host1", "interface_id": "eth1"}},
+    {"a": {"device_id": "sw1", "interface_id": "GE03"}, "b": {"device_id": "host2", "interface_id": "eth1"}}
+  ]
+}

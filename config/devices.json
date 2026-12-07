@@ -1,6 +1,11 @@
 {
   "devices": [
     {"device_id": "sw1", "address": "switch:50051"},
-    {"device_id": "host1", "address": "host:50051"}
+    {"device_id": "sw2", "address": "switch2:50051"},
+    {"device_id": "agg1", "address": "agg:50051"},
+    {"device_id": "host1", "address": "host:50051"},
+    {"device_id": "host2", "address": "host2:50051"},
+    {"device_id": "host3", "address": "host3:50051"},
+    {"device_id": "host4", "address": "host4:50051"}
   ]
 }

@@ -1,0 +1,64 @@
+{
+  "links": [
+    {
+      "a": {
+        "device_id": "agg1",
+        "interface_id": "HGE01"
+      },
+      "b": {
+        "device_id": "sw1",
+        "interface_id": "HGE01"
+      }
+    },
+    {
+      "a": {
+        "device_id": "agg1",
+        "interface_id": "HGE02"
+      },
+      "b": {
+        "device_id": "sw2",
+        "interface_id": "HGE01"
+      }
+    },
+    {
+      "a": {
+        "device_id": "sw1",
+        "interface_id": "XGE01"
+      },
+      "b": {
+        "device_id": "host1",
+        "interface_id": "eth1"
+      }
+    },
+    {
+      "a": {
+        "device_id": "sw1",
+        "interface_id": "XGE02"
+      },
+      "b": {
+        "device_id": "host2",
+        "interface_id": "eth1"
+      }
+    },
+    {
+      "a": {
+        "device_id": "sw2",
+        "interface_id": "XGE01"
+      },
+      "b": {
+        "device_id": "host3",
+        "interface_id": "eth1"
+      }
+    },
+    {
+      "a": {
+        "device_id": "sw2",
+        "interface_id": "XGE02"
+      },
+      "b": {
+        "device_id": "host4",
+        "interface_id": "eth1"
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	pb "clynos/api/state/v1"
@@ -18,6 +19,7 @@ var token = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 type observed struct {
 	snapshot *pb.DeviceSnapshot
 	retired  map[string]bool
+	online   bool
 }
 type Store struct {
 	mu      sync.RWMutex
@@ -54,10 +56,10 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		if err := validInterface(p); err != nil {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}
-		if seen[p.InterfaceId] {
+		if seen[strings.ToLower(p.InterfaceId)] {
 			return status.Error(codes.InvalidArgument, "duplicate interface id")
 		}
-		seen[p.InterfaceId] = true
+		seen[strings.ToLower(p.InterfaceId)] = true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,7 +68,7 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 	}
 	current := s.devices[expected]
 	if current == nil {
-		s.devices[expected] = &observed{snapshot: proto.Clone(snapshot).(*pb.DeviceSnapshot), retired: make(map[string]bool)}
+		s.devices[expected] = &observed{snapshot: proto.Clone(snapshot).(*pb.DeviceSnapshot), retired: make(map[string]bool), online: true}
 		return nil
 	}
 	if current.snapshot.BootId != snapshot.BootId {
@@ -75,6 +77,7 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		}
 		current.retired[current.snapshot.BootId] = true
 		current.snapshot = proto.Clone(snapshot).(*pb.DeviceSnapshot)
+		current.online = true
 		return nil
 	}
 	// Merge numerically: an older poll must not undo a newer event. Validate the
@@ -92,6 +95,9 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		if !ok {
 			return status.Error(codes.FailedPrecondition, "interface inventory changed within the same boot")
 		}
+		if old.SpeedKbps != p.SpeedKbps {
+			return status.Error(codes.FailedPrecondition, "interface speed changed within the same boot")
+		}
 		if old.Revision == p.Revision && old.AdminState != p.AdminState {
 			return status.Error(codes.FailedPrecondition, "conflicting state at the same revision")
 		}
@@ -100,6 +106,7 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		}
 	}
 	current.snapshot = next
+	current.online = true
 	return nil
 }
 func (s *Store) ApplyEvent(event *pb.InterfaceEvent) (bool, error) {
@@ -121,6 +128,9 @@ func (s *Store) ApplyEvent(event *pb.InterfaceEvent) (bool, error) {
 	for i, old := range current.snapshot.Interfaces {
 		if old.InterfaceId != event.Interface.InterfaceId {
 			continue
+		}
+		if event.Interface.SpeedKbps != old.SpeedKbps {
+			return false, status.Error(codes.FailedPrecondition, "interface speed changed within the same boot")
 		}
 		if event.Interface.Revision < old.Revision {
 			return false, nil

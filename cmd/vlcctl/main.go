@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	linkpb "clynos/api/link/v1"
 	pb "clynos/api/state/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -30,7 +31,7 @@ func run() error {
 	}
 	args := flag.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: vlcctl [-address host:port] list | get <device_id> | snapshot | event (JSON stdin)")
+		return fmt.Errorf("usage: vlcctl [-address host:port] list | links | get <device_id> | snapshot | event (JSON stdin)")
 	}
 	conn, err := grpc.NewClient(*address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -42,6 +43,8 @@ func run() error {
 	client := pb.NewVLCServiceClient(conn)
 	var message proto.Message
 	switch {
+	case args[0] == "links" && len(args) == 1:
+		message, err = linkpb.NewVirtualLinkServiceClient(conn).ListLinks(ctx, &linkpb.Empty{})
 	case args[0] == "list" && len(args) == 1:
 		message, err = client.ListDevices(ctx, &pb.Empty{})
 	case args[0] == "get" && len(args) == 2:

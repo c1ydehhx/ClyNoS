@@ -144,7 +144,7 @@ func (d *Device) applyConfig(text string) error {
 	d.mu.RLock()
 	candidate := &Device{hostname: d.hostname, Kind: d.Kind, changes: make(chan struct{}, 1)}
 	for _, p := range d.interfaces {
-		candidate.interfaces = append(candidate.interfaces, Interface{Name: p.Name, Speed: p.Speed, Status: "down", Revision: 1})
+		candidate.interfaces = append(candidate.interfaces, Interface{Name: p.Name, Speed: p.Speed, SpeedKbps: p.SpeedKbps, Status: "down", Revision: 1})
 	}
 	d.mu.RUnlock()
 	hasHostname := false

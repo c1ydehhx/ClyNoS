@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run against clynos-validation with compose.persist.yaml and default credentials."""
+"""Run against clynos-validation using the persistent test fixture and default credentials."""
 import os
 import json
 import uuid
@@ -10,7 +10,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = dict(os.environ, CLYNOS_PASSWORD="1qaz@WSX")
-COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "compose.persist.yaml", "-f", "tests/compose.smoke.yaml",
+COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "tests/compose.smoke.yaml",
            "-p", "clynos-validation"]
 
 

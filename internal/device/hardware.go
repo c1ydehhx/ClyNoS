@@ -67,8 +67,9 @@ func (p HardwareProfile) interfaces() ([]Interface, error) {
 		for range group.Count {
 			counters[group.SpeedGbps]++
 			interfaces = append(interfaces, Interface{
-				Name:  fmt.Sprintf("%s%02d", speedPrefixes[group.SpeedGbps], counters[group.SpeedGbps]),
-				Speed: fmt.Sprintf("%d Gbps", group.SpeedGbps), Status: "down", Revision: 1,
+				Name:      fmt.Sprintf("%s%02d", speedPrefixes[group.SpeedGbps], counters[group.SpeedGbps]),
+				SpeedKbps: uint64(group.SpeedGbps) * 1_000_000,
+				Speed:     fmt.Sprintf("%d Gbps", group.SpeedGbps), Status: "down", Revision: 1,
 			})
 		}
 	}

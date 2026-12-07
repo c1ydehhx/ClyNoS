@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Validate clynos-hardware-validation with compose.persist.yaml (52 switch ports)."""
+"""Validate clynos-hardware-validation using the persistent 52-port test fixture."""
+import contextlib
 import json
 import os
 import pathlib
@@ -8,16 +9,19 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ENV = dict(os.environ, CLYNOS_PASSWORD="1qaz@WSX")
-COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "compose.persist.yaml", "-f", "compose.hardware.yaml",
+ENV = dict(os.environ, CLYNOS_PASSWORD="1qaz@WSX",
+           CLYNOS_TEST_HARDWARE_PROFILE=json.dumps({"port_groups": [{"speed_gbps":100,"count":48},{"speed_gbps":1,"count":4}]}),
+           CLYNOS_TEST_SWITCH_SSH_PORT="3222", CLYNOS_TEST_HOST_SSH_PORT="3223",
+           CLYNOS_TEST_VLC_SSH_PORT="3224", CLYNOS_TEST_VLC_GRPC_PORT="51052")
+COMPOSE = ["docker", "compose", "-f", "compose.yaml", "-f", "tests/compose.smoke.yaml",
            "-p", "clynos-hardware-validation"]
 NAMES = [f"HGE{n:02d}" for n in range(1, 49)] + [f"GE{n:02d}" for n in range(1, 5)]
 DEFAULTS = "hostname sw1\n" + "".join(f"\ninterface {name}\n  no shutdown\n" for name in NAMES)
 
 
-def run(args, **kwargs):
+def run(args, timeout=40, **kwargs):
     return subprocess.run(args, cwd=ROOT, env=ENV, text=True,
-                          capture_output=True, timeout=40, **kwargs)
+                          capture_output=True, timeout=timeout, **kwargs)
 
 
 def compose(*args, **kwargs):
@@ -26,7 +30,17 @@ def compose(*args, **kwargs):
     return result.stdout
 
 
-with tempfile.TemporaryDirectory(prefix="clynos-hardware-ssh-") as directory:
+@contextlib.contextmanager
+def hardware_lab():
+    try:
+        result = run(COMPOSE + ["up", "--build", "-d"], timeout=240)
+        assert result.returncode == 0, result.stderr
+        yield
+    finally:
+        compose("down", "-v")
+
+
+with tempfile.TemporaryDirectory(prefix="clynos-hardware-ssh-") as directory, hardware_lab():
     askpass = pathlib.Path(directory) / "askpass"
     askpass.write_text('#!/bin/sh\nprintf "%s\\n" "$CLYNOS_TEST_PASSWORD"\n')
     askpass.chmod(0o700)
