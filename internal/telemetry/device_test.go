@@ -84,7 +84,7 @@ func TestPublisherRetriesLatestWithoutBlockingCLI(t *testing.T) {
 		select {
 		case event := <-receiver.events:
 			if event.Interface.InterfaceId == "XGE01" && event.Interface.Revision == expected.Interfaces[0].Revision {
-				if event.DeviceId != "sw1" || event.BootId != expected.BootId || event.Interface.AdminState != expected.Interfaces[0].AdminState {
+				if event.DeviceId != "sw1" || event.BootId != expected.BootId || event.Interface.AdminState != expected.Interfaces[0].AdminState || event.Interface.MacAddress != expected.Interfaces[0].MacAddress || event.Interface.SpeedKbps != expected.Interfaces[0].SpeedKbps {
 					t.Fatal(event)
 				}
 				return

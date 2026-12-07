@@ -28,6 +28,7 @@ func (s *VLCSession) Help(w io.Writer, input string) bool { return writeHelp(w, 
 
 var vlcCommands = []*command{
 	{name: "show", children: []*command{
+		{name: "mac-address", description: "Show cached device and interface physical MAC addresses", action: "mac-address"},
 		{name: "links", description: "Show virtual links and carrier state", action: "links"},
 		{name: "devices", description: "List synchronized devices", action: "devices"},
 		{name: "device", argument: "<device_id>", argumentHelp: "Stable device ID (see show devices)", description: "Show a device's cached state as JSON", action: "device"},
@@ -81,6 +82,8 @@ func (s *VLCSession) Execute(w io.Writer, input string) (bool, bool) {
 			return false, false
 		}
 		fmt.Fprint(w, strings.ReplaceAll(string(data), "\n", "\r\n")+"\r\n")
+	case "mac-address":
+		writeCachedMACs(w, s.state.List().Devices)
 	case "links":
 		view, ok := s.state.(interface{ Links() []virtuallink.State })
 		if !ok || len(view.Links()) == 0 {

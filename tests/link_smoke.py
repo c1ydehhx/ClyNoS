@@ -70,6 +70,13 @@ with tempfile.TemporaryDirectory(prefix="clynos-link-") as directory:
     def links():
         return json.loads(compose("exec", "-T", "vlc", "vlcctl", "links"))["links"]
 
+    def physical_addresses():
+        devices = json.loads(compose("exec", "-T", "vlc", "vlcctl", "list"))["devices"]
+        result = {}
+        for d in devices:
+            result[d["device_id"]] = {"device": d["mac_address"], **{p["interface_id"]: p["mac_address"] for p in d["interfaces"]}}
+        return result
+
     def both_up():
         return all(status(port, name) == "up" for port, name in
                    ((3222, "GE01"), (3222, "GE03"), (3223, "eth1"), (3225, "eth1")))
@@ -83,6 +90,15 @@ with tempfile.TemporaryDirectory(prefix="clynos-link-") as directory:
         assert "sw1/GE03" in ssh(3224, "show links")
         snapshot = json.loads(compose("exec", "-T", "vlc", "vlcctl", "get", "sw1"))
         assert next(p for p in snapshot["interfaces"] if p["interface_id"] == "HGE01")["speed_kbps"] == "100000000"
+        addresses = physical_addresses()
+        assert set(addresses) == {"sw1", "host1", "host2"}, addresses
+        all_macs = [mac for scopes in addresses.values() for mac in scopes.values()]
+        assert len(all_macs) == len(set(all_macs)) == 59
+        assert all(len(mac.split(":")) == 6 and int(mac[:2], 16) & 3 == 2 for mac in all_macs)
+        assert addresses["sw1"]["device"] in ssh(3222, "show mac-address")
+        assert addresses["host1"]["eth1"] in ssh(3223, "show mac-address")
+        assert addresses["host2"]["eth2"] in ssh(3224, "show mac-address")
+        print("PASS L2: 59 distinct physical MACs, locally administered unicast, device/interface/SSH/RPC visibility", flush=True)
         print("PASS topology: GE01-host1, GE03-host2, unwired ports down, kbps telemetry, SSH and RPC queries", flush=True)
 
         ssh(3223, commands="conf t\nint eth1\nshutdown\nend\nquit\n")
@@ -118,5 +134,11 @@ with tempfile.TemporaryDirectory(prefix="clynos-link-") as directory:
         assert result.returncode != 0 and "cycle detected" in result.stderr, result
         topology.write_text(json.dumps(original))
         print("PASS validation: 100G/1G mismatch stays down; cyclic link file rejected before service startup", flush=True)
+        ssh(3222, commands="conf t\nhostname Renamed-Switch\nend\nquit\n")
+        assert addresses["sw1"]["device"] in ssh(3222, "show mac-address")
+        compose("up", "-d", "--force-recreate")
+        eventually("links after container recreation", both_up)
+        assert physical_addresses() == addresses, "container recreation changed physical identity"
+        print("PASS L2 stability: same device/interface MACs after hostname changes, device/VLC restarts and fresh containers without volumes", flush=True)
     finally:
         compose("down", "-v")
