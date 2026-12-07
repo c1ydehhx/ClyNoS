@@ -460,4 +460,29 @@ VLC 以獨立的 `DeviceLinkService.ApplyLinkStates` 回報整份 carrier 狀態
 | 設備 runtime | `internal/device/virtual_link.go` | lease、boot／revision 驗證、介面 operational status |
 | RPC adapter | `internal/telemetry/link.go`、`api/link/v1` | virtual link 的傳輸邊界與 generated code |
 
-第五個 PR 僅處理 wiring 與 carrier；L2 位址準備會在下一個 PR 的獨立 package 加入。
+第五個 PR 僅處理 wiring 與 carrier；第六個 PR 的 MAC 邏輯位於獨立的 `internal/l2`，virtual link 不解析或分配 MAC。
+
+
+## L2 Pre-construction（第六個 PR）
+
+switch／host 本身與每個介面都有唯讀的 physical MAC address。`internal/l2` 提供 6-byte `Address` 值型別、解析、字串表示、unicast 判定及 `Broadcast()`，供之後的 Ethernet／ARP source 和 destination 欄位使用；目前尚未實作 ARP、MAC learning 或 frame forwarding。
+
+MAC 使用 SHA-256 的版本化 domain，依穩定的 `device_id`、device／interface scope 與不分大小寫的介面名稱產生，並設為 locally administered unicast（U/L=1、I/G=0）。它不依賴 hostname、boot、介面排列或 volume，因此以相同 device ID／介面名稱重建容器時會維持相同 MAC。請為設備使用唯一的 device ID；這些是模擬位址，並非網卡廠商 OUI 分配的 globally unique MAC。
+
+```sh
+ssh -p 2222 admin@localhost 'show mac-address'
+ssh -p 2223 admin@localhost 'show mac-address'
+ssh -p 2224 admin@localhost 'show mac-address'
+docker compose exec -T vlc vlcctl get sw1
+```
+
+設備的 `show mac-address` 在所有模式皆可使用（一般模式可縮寫為 `sh mac`，介面模式使用 `sho mac`），列出 device 與全部介面；VLC 列出目前 cache 中的所有設備與介面。MAC 不寫入可編輯的 running／startup config，也沒有修改 MAC 的 CLI。Snapshot 在 device 及 interface 層級帶有 `mac_address`，event 亦攜帶介面 MAC。同一 boot 內禁止改變 physical MAC；非 EUI-48、multicast、全零及設備內重複 MAC 都會被拒絕。舊版設備省略欄位時顯示 `unknown`。
+
+| 層 | 檔案／目錄 | 責任 |
+| --- | --- | --- |
+| L2 領域 | `internal/l2` | Ethernet address、穩定 MAC 分配；不依賴 virtual link、gRPC 或 device |
+| 設備硬體 | `internal/device/l2.go` | 初始化 device／NIC physical identity，設定載入時保留 |
+| 查詢 | `internal/cli/l2.go` | 設備與 VLC 的唯讀 MAC 檢視 |
+| 狀態邊界 | `internal/telemetry/device.go`、`api/state/v1`、`internal/vlc/store.go` | 回報及驗證唯讀 MAC metadata |
+
+`python3 tests/link_smoke.py` 另外驗證三設備的 59 個不同 MAC、格式與旗標、SSH／RPC 查詢，以及更名、重啟及未掛載資料 volume 的容器重建後位址維持不變。Go 測試涵蓋固定 allocation 測試向量、32 台各 256 埠的位址、startup reload、profile 排列變更與無效／變動 MAC 的拒絕。

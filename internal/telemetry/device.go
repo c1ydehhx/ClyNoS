@@ -19,13 +19,13 @@ type DeviceServer struct {
 
 func Snapshot(d *device.Device) *pb.DeviceSnapshot {
 	s := d.State()
-	out := &pb.DeviceSnapshot{DeviceId: s.DeviceID, Hostname: s.Hostname, BootId: s.BootID}
+	out := &pb.DeviceSnapshot{DeviceId: s.DeviceID, Hostname: s.Hostname, BootId: s.BootID, MacAddress: s.MACAddress}
 	for _, p := range s.Interfaces {
 		state := pb.AdminState_ADMIN_STATE_UP
 		if p.Shutdown {
 			state = pb.AdminState_ADMIN_STATE_DOWN
 		}
-		out.Interfaces = append(out.Interfaces, &pb.InterfaceState{InterfaceId: p.InterfaceID, AdminState: state, Revision: p.Revision, SpeedKbps: p.SpeedKbps})
+		out.Interfaces = append(out.Interfaces, &pb.InterfaceState{InterfaceId: p.InterfaceID, AdminState: state, Revision: p.Revision, SpeedKbps: p.SpeedKbps, MacAddress: p.MACAddress})
 	}
 	return out
 }

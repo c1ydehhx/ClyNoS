@@ -18,6 +18,7 @@ type command struct {
 
 // Aliases share a node, so "int" is not ambiguous between interface/interfaces.
 var showCommand = &command{name: "show", children: []*command{
+	{name: "mac-address", description: "Show device and interface physical MAC addresses", action: "mac-address"},
 	{name: "interfaces", aliases: []string{"interface"}, children: []*command{
 		{name: "brief", description: "Show interface status, speed and description", action: "interfaces"},
 	}},

@@ -112,6 +112,7 @@ type InterfaceState struct {
 	AdminState    AdminState             `protobuf:"varint,2,opt,name=admin_state,json=adminState,proto3,enum=clynos.state.v1.AdminState" json:"admin_state,omitempty"`
 	Revision      uint64                 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	SpeedKbps     uint64                 `protobuf:"varint,4,opt,name=speed_kbps,json=speedKbps,proto3" json:"speed_kbps,omitempty"`
+	MacAddress    string                 `protobuf:"bytes,5,opt,name=mac_address,json=macAddress,proto3" json:"mac_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -174,12 +175,20 @@ func (x *InterfaceState) GetSpeedKbps() uint64 {
 	return 0
 }
 
+func (x *InterfaceState) GetMacAddress() string {
+	if x != nil {
+		return x.MacAddress
+	}
+	return ""
+}
+
 type DeviceSnapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	Hostname      string                 `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
 	BootId        string                 `protobuf:"bytes,3,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"`
 	Interfaces    []*InterfaceState      `protobuf:"bytes,4,rep,name=interfaces,proto3" json:"interfaces,omitempty"`
+	MacAddress    string                 `protobuf:"bytes,5,opt,name=mac_address,json=macAddress,proto3" json:"mac_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -240,6 +249,13 @@ func (x *DeviceSnapshot) GetInterfaces() []*InterfaceState {
 		return x.Interfaces
 	}
 	return nil
+}
+
+func (x *DeviceSnapshot) GetMacAddress() string {
+	if x != nil {
+		return x.MacAddress
+	}
+	return ""
 }
 
 type InterfaceEvent struct {
@@ -439,21 +455,25 @@ var File_api_state_v1_state_proto protoreflect.FileDescriptor
 const file_api_state_v1_state_proto_rawDesc = "" +
 	"\n" +
 	"\x18api/state/v1/state.proto\x12\x0fclynos.state.v1\"\a\n" +
-	"\x05Empty\"\xac\x01\n" +
+	"\x05Empty\"\xcd\x01\n" +
 	"\x0eInterfaceState\x12!\n" +
 	"\finterface_id\x18\x01 \x01(\tR\vinterfaceId\x12<\n" +
 	"\vadmin_state\x18\x02 \x01(\x0e2\x1b.clynos.state.v1.AdminStateR\n" +
 	"adminState\x12\x1a\n" +
 	"\brevision\x18\x03 \x01(\x04R\brevision\x12\x1d\n" +
 	"\n" +
-	"speed_kbps\x18\x04 \x01(\x04R\tspeedKbps\"\xa3\x01\n" +
+	"speed_kbps\x18\x04 \x01(\x04R\tspeedKbps\x12\x1f\n" +
+	"\vmac_address\x18\x05 \x01(\tR\n" +
+	"macAddress\"\xc4\x01\n" +
 	"\x0eDeviceSnapshot\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x17\n" +
 	"\aboot_id\x18\x03 \x01(\tR\x06bootId\x12?\n" +
 	"\n" +
 	"interfaces\x18\x04 \x03(\v2\x1f.clynos.state.v1.InterfaceStateR\n" +
-	"interfaces\"\x85\x01\n" +
+	"interfaces\x12\x1f\n" +
+	"\vmac_address\x18\x05 \x01(\tR\n" +
+	"macAddress\"\x85\x01\n" +
 	"\x0eInterfaceEvent\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x17\n" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12=\n" +

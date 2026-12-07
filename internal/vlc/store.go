@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	pb "clynos/api/state/v1"
+	"clynos/internal/l2"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -42,6 +43,9 @@ func validInterface(p *pb.InterfaceState) error {
 	if p == nil || !token.MatchString(p.InterfaceId) || p.Revision == 0 {
 		return fmt.Errorf("interface id and positive revision are required")
 	}
+	if p.MacAddress != "" && !l2.ValidPhysical(p.MacAddress) {
+		return fmt.Errorf("invalid physical MAC address")
+	}
 	if p.AdminState != pb.AdminState_ADMIN_STATE_UP && p.AdminState != pb.AdminState_ADMIN_STATE_DOWN {
 		return fmt.Errorf("invalid admin_state")
 	}
@@ -50,6 +54,13 @@ func validInterface(p *pb.InterfaceState) error {
 func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) error {
 	if snapshot == nil || snapshot.DeviceId != expected || !token.MatchString(snapshot.Hostname) || !validBoot(snapshot.BootId) || len(snapshot.Interfaces) == 0 || len(snapshot.Interfaces) > 256 {
 		return status.Error(codes.InvalidArgument, "invalid device snapshot identity or interface list")
+	}
+	if snapshot.MacAddress != "" && !l2.ValidPhysical(snapshot.MacAddress) {
+		return status.Error(codes.InvalidArgument, "invalid device MAC address")
+	}
+	macs := map[string]bool{}
+	if snapshot.MacAddress != "" {
+		macs[snapshot.MacAddress] = true
 	}
 	seen := make(map[string]bool)
 	for _, p := range snapshot.Interfaces {
@@ -60,6 +71,12 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 			return status.Error(codes.InvalidArgument, "duplicate interface id")
 		}
 		seen[strings.ToLower(p.InterfaceId)] = true
+		if p.MacAddress != "" {
+			if macs[p.MacAddress] {
+				return status.Error(codes.InvalidArgument, "duplicate physical MAC address")
+			}
+			macs[p.MacAddress] = true
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,6 +97,9 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		current.online = true
 		return nil
 	}
+	if current.snapshot.MacAddress != snapshot.MacAddress {
+		return status.Error(codes.FailedPrecondition, "device MAC changed within the same boot")
+	}
 	// Merge numerically: an older poll must not undo a newer event. Validate the
 	// whole response before replacing anything, including equal-revision conflicts.
 	next := proto.Clone(snapshot).(*pb.DeviceSnapshot)
@@ -94,6 +114,9 @@ func (s *Store) ApplySnapshot(expected string, snapshot *pb.DeviceSnapshot) erro
 		old, ok := previous[p.InterfaceId]
 		if !ok {
 			return status.Error(codes.FailedPrecondition, "interface inventory changed within the same boot")
+		}
+		if old.MacAddress != p.MacAddress {
+			return status.Error(codes.FailedPrecondition, "interface MAC changed within the same boot")
 		}
 		if old.SpeedKbps != p.SpeedKbps {
 			return status.Error(codes.FailedPrecondition, "interface speed changed within the same boot")
@@ -128,6 +151,9 @@ func (s *Store) ApplyEvent(event *pb.InterfaceEvent) (bool, error) {
 	for i, old := range current.snapshot.Interfaces {
 		if old.InterfaceId != event.Interface.InterfaceId {
 			continue
+		}
+		if event.Interface.MacAddress != old.MacAddress {
+			return false, status.Error(codes.FailedPrecondition, "interface MAC changed within the same boot")
 		}
 		if event.Interface.SpeedKbps != old.SpeedKbps {
 			return false, status.Error(codes.FailedPrecondition, "interface speed changed within the same boot")

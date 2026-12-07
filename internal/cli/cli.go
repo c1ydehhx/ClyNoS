@@ -176,6 +176,8 @@ func (s *Session) Execute(w io.Writer, input string) (exit bool, ok bool) {
 			return false, false
 		}
 		fmt.Fprint(w, strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n"))
+	case "mac-address":
+		writeDeviceMACs(w, d)
 	case "interfaces":
 		t := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(t, "Interface\tStatus\tSpeed\tDescription\r")

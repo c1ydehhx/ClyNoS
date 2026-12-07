@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"clynos/internal/l2"
 	"github.com/google/uuid"
 )
 
@@ -21,6 +22,7 @@ type Interface struct {
 	Shutdown                         bool
 	Revision                         uint64
 	SpeedKbps                        uint64
+	MACAddress                       l2.Address
 }
 type Device struct {
 	mu               sync.RWMutex
@@ -32,6 +34,7 @@ type Device struct {
 	changes          chan struct{}
 	linkUp           map[string]bool
 	linkDeadline     time.Time
+	macAddress       l2.Address
 }
 
 // Interfaces returns a copy so callers cannot change shared configuration.
@@ -242,5 +245,6 @@ func NewWithIdentity(id, hostname, kind string, ports int, profiles ...HardwareP
 		return nil, err
 	}
 	d := &Device{hostname: hostname, Kind: kind, deviceID: id, bootID: boot.String(), changes: make(chan struct{}, 1), interfaces: interfaces}
+	d.initializeL2()
 	return d, nil
 }

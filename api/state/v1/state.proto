@@ -13,12 +13,14 @@ message InterfaceState {
   AdminState admin_state = 2;
   uint64 revision = 3;
   uint64 speed_kbps = 4;
+  string mac_address = 5;
 }
 message DeviceSnapshot {
   string device_id = 1;
   string hostname = 2;
   string boot_id = 3;
   repeated InterfaceState interfaces = 4;
+  string mac_address = 5;
 }
 message InterfaceEvent {
   string device_id = 1;
